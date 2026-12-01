@@ -29,8 +29,27 @@ CREATE TABLE IF NOT EXISTS commun.users (
   role TEXT NOT NULL CHECK (role IN ('superadmin','admin')), totp_secret TEXT, totp_pending TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP);`;
 
+// Écoles : chaque groupe appartient à une école ; un compte admin voit les groupes de ses écoles, un superadmin voit tout.
+// Même code dans la chasse au trésor (src/db.js) : idempotent, la première application qui démarre fait le travail.
+export const GROUPES_HABITUELS = ['Orion', 'Lyra', 'Véga', 'Sirius', 'Altaïr', 'Pégase', 'Cassiopée', 'Andromède'];
+export const slugifier = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ecole';
+export function mettreAJourEcoles(sqlite) {
+  sqlite.exec(`
+CREATE TABLE IF NOT EXISTS commun.ecoles (id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS commun.users_ecoles (user_id INTEGER NOT NULL, ecole_id INTEGER NOT NULL, PRIMARY KEY (user_id, ecole_id));`);
+  if (!sqlite.prepare("SELECT 1 FROM pragma_table_info('groupes', 'commun') WHERE name = 'ecole_id'").get()) sqlite.exec('ALTER TABLE commun.groupes ADD COLUMN ecole_id INTEGER');
+  // Groupes d'avant les écoles : rangés dans une première école, « Mon école », avec tous les comptes admin
+  if (sqlite.prepare('SELECT 1 FROM commun.groupes WHERE ecole_id IS NULL').get()) {
+    let e = sqlite.prepare('SELECT id FROM commun.ecoles ORDER BY id LIMIT 1').get();
+    if (!e) e = { id: Number(sqlite.prepare("INSERT INTO commun.ecoles (name, slug) VALUES ('Mon école', 'mon-ecole')").run().lastInsertRowid) };
+    sqlite.prepare('UPDATE commun.groupes SET ecole_id = ? WHERE ecole_id IS NULL').run(e.id);
+    sqlite.prepare("INSERT OR IGNORE INTO commun.users_ecoles (user_id, ecole_id) SELECT id, ? FROM commun.users WHERE role = 'admin'").run(e.id);
+  }
+}
+
 export function preparerSchema(sqlite) {
   sqlite.exec('PRAGMA commun.journal_mode = WAL;' + SCHEMA_COMMUN);
+  mettreAJourEcoles(sqlite);
   const cols = (t) => sqlite.prepare("SELECT name FROM pragma_table_info(?, 'main')").all(t).map((c) => c.name);
   if (!cols('classes').includes('groupe_id')) sqlite.exec('ALTER TABLE classes ADD COLUMN groupe_id INTEGER');
   sqlite.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_classes_groupe ON classes(groupe_id) WHERE groupe_id IS NOT NULL');
@@ -41,7 +60,8 @@ export function preparerSchema(sqlite) {
 /* ---------- Synchronisation groupes → classes, élèves → eleves ---------- */
 const codeClasse = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[crypto.randomInt(31)]).join('');
 export function synchroniser(sqlite, reglagesDefaut) {
-  const groupes = sqlite.prepare('SELECT id, name FROM commun.groupes WHERE automaths = 1').all();
+  // Tous les groupes ont leur classe (même masqués dans automaths) : on peut les y réactiver depuis l'espace enseignant
+  const groupes = sqlite.prepare('SELECT id, name FROM commun.groupes').all();
   const classes = new Map(sqlite.prepare('SELECT id, nom, groupe_id FROM classes WHERE groupe_id IS NOT NULL').all().map((c) => [c.groupe_id, c]));
   sqlite.exec('BEGIN');
   try {
@@ -58,7 +78,7 @@ export function synchroniser(sqlite, reglagesDefaut) {
       } else if (c.nom !== g.name) sqlite.prepare('UPDATE classes SET nom = ? WHERE id = ?').run(g.name, c.id);
     }
     const eleves = new Map(sqlite.prepare('SELECT id, classe_id, pseudo, nom, student_id FROM eleves WHERE student_id IS NOT NULL').all().map((e) => [e.student_id, e]));
-    for (const s of sqlite.prepare('SELECT s.id, s.groupe_id, s.seat, s.name FROM commun.students s JOIN commun.groupes g ON g.id = s.groupe_id WHERE g.automaths = 1').all()) {
+    for (const s of sqlite.prepare('SELECT s.id, s.groupe_id, s.seat, s.name FROM commun.students s JOIN commun.groupes g ON g.id = s.groupe_id').all()) {
       const classe = classes.get(s.groupe_id); if (!classe) continue;
       const pseudo = `Élève ${s.seat}`, nom = s.name ? s.name : null;
       const e = eleves.get(s.id);
@@ -123,13 +143,40 @@ export function ajouterEleves(sqlite, groupeId, nb) {
   const ins = sqlite.prepare('INSERT INTO commun.students (groupe_id, seat, number, emoji_pw, qr_token) VALUES (?,?,?,?,?)');
   for (let i = 1; i <= nb; i++) ins.run(groupeId, maxSeat + i, maxNum + i, emojisAuHasard(), nouveauJeton());
 }
-export function creerGroupe(sqlite, nom, nb) {
+// tresor = 1 et automaths = 1 : le groupe est visible dans les deux applications (on peut l'en retirer ensuite)
+function insererGroupe(sqlite, ecoleId, nom, nb) {
+  const id = Number(sqlite.prepare('INSERT INTO commun.groupes (name, tresor, automaths, ecole_id) VALUES (?, 1, 1, ?)').run(nom, ecoleId).lastInsertRowid);
+  if (nb > 0) ajouterEleves(sqlite, id, nb);
+  return id;
+}
+export function creerGroupe(sqlite, ecoleId, nom, nb) {
+  sqlite.exec('BEGIN');
+  try { const id = insererGroupe(sqlite, ecoleId, nom, nb); sqlite.exec('COMMIT'); return id; }
+  catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+}
+// Nouvelle école, avec si demandé les 8 groupes habituels
+export function creerEcole(sqlite, nom, groupesHabituels, nb) {
   sqlite.exec('BEGIN');
   try {
-    // tresor = 0 : le groupe n'apparaît pas dans la chasse au trésor (son admin peut l'y activer)
-    const id = Number(sqlite.prepare('INSERT INTO commun.groupes (name, tresor, automaths) VALUES (?, 0, 1)').run(nom).lastInsertRowid);
-    ajouterEleves(sqlite, id, nb);
+    let slug = slugifier(nom);
+    for (let i = 2; sqlite.prepare('SELECT 1 FROM commun.ecoles WHERE slug = ?').get(slug); i++) slug = `${slugifier(nom)}-${i}`;
+    const id = Number(sqlite.prepare('INSERT INTO commun.ecoles (name, slug) VALUES (?, ?)').run(nom, slug).lastInsertRowid);
+    if (groupesHabituels) for (const g of GROUPES_HABITUELS) insererGroupe(sqlite, id, g, nb);
     sqlite.exec('COMMIT');
     return id;
+  } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+}
+// Import d'une liste de prénoms dans un groupe (comme dans la chasse au trésor) :
+// places dans l'ordre, cartes créées au besoin, places en trop désactivées
+export function importerListe(sqlite, groupeId, noms) {
+  sqlite.exec('BEGIN');
+  try {
+    const have = sqlite.prepare('SELECT COUNT(*) c FROM commun.students WHERE groupe_id = ?').get(groupeId).c;
+    if (noms.length > have) ajouterEleves(sqlite, groupeId, noms.length - have);
+    sqlite.prepare('SELECT id FROM commun.students WHERE groupe_id = ? ORDER BY seat').all(groupeId).forEach((st, i) => {
+      const actif = i < noms.length ? 1 : 0;
+      sqlite.prepare('UPDATE commun.students SET name = ?, active = ? WHERE id = ?').run(actif ? noms[i] : '', actif, st.id);
+    });
+    sqlite.exec('COMMIT');
   } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
 }

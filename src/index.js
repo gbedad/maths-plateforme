@@ -286,17 +286,20 @@ async function activerCompte(req, env, url) {
 }
 // Cloisonnement
 async function verifierClasse(env, me, classeId) {
-  if (me.admin || me.partage) return;
+  if (me.admin) return;
+  if (me.partage) return accesClasse(env, me, classeId);
   const c = await env.DB.prepare('SELECT enseignant_id FROM classes WHERE id = ?').bind(classeId).first();
   if (!c || c.enseignant_id !== me.id) throw new HttpError(404, 'Classe introuvable.');
 }
 async function verifierEleve(env, me, eleveId) {
-  if (me.admin || me.partage) return;
+  if (me.admin) return;
+  if (me.partage) return accesClasse(env, me, env.SQLITE.prepare('SELECT classe_id FROM eleves WHERE id = ?').get(eleveId)?.classe_id, 'Élève introuvable.');
   const c = await env.DB.prepare('SELECT c.enseignant_id FROM eleves e JOIN classes c ON c.id = e.classe_id WHERE e.id = ?').bind(eleveId).first();
   if (!c || c.enseignant_id !== me.id) throw new HttpError(404, 'Élève introuvable.');
 }
 async function verifierSignalement(env, me, sigId) {
-  if (me.admin || me.partage) return;
+  if (me.admin) return;
+  if (me.partage) return accesClasse(env, me, env.SQLITE.prepare('SELECT e.classe_id FROM signalements s JOIN eleves e ON e.id = s.eleve_id WHERE s.id = ?').get(sigId)?.classe_id, 'Signalement introuvable.');
   const c = await env.DB.prepare('SELECT c.enseignant_id FROM signalements s JOIN eleves e ON e.id = s.eleve_id JOIN classes c ON c.id = e.classe_id WHERE s.id = ?').bind(sigId).first();
   if (!c || c.enseignant_id !== me.id) throw new HttpError(404, 'Signalement introuvable.');
 }
@@ -357,12 +360,13 @@ async function presenceClasses(env, classe, me = { admin: true }) {
     const { results } = await env.DB.prepare(`SELECT id, derniere_activite, activite, (derniere_activite >= ${EN_LIGNE}) AS en_ligne FROM eleves WHERE classe_id = ?`).bind(+classe).all();
     return json(results);
   }
-  const { results } = await env.DB.prepare(`SELECT e.classe_id, COUNT(*) AS n FROM eleves e JOIN classes c ON c.id = e.classe_id WHERE e.derniere_activite >= ${EN_LIGNE} ${me.admin || me.partage ? '' : 'AND c.enseignant_id = ?'} GROUP BY e.classe_id`).bind(...(me.admin || me.partage ? [] : [me.id])).all();
+  const f = me.admin ? { sql: '1', args: [] } : me.partage ? filtreClasses(me) : { sql: 'c.enseignant_id = ?', args: [me.id] };
+  const { results } = await env.DB.prepare(`SELECT e.classe_id, COUNT(*) AS n FROM eleves e JOIN classes c ON c.id = e.classe_id WHERE e.derniere_activite >= ${EN_LIGNE} AND ${f.sql} GROUP BY e.classe_id`).bind(...f.args).all();
   return json(Object.fromEntries(results.map((r) => [r.classe_id, r.n])));
 }
 
 async function listerClasses(env, me) {
-  if (env.COMMUN) return listerClassesPartage(env);
+  if (env.COMMUN) return listerClassesPartage(env, me);
   const { results } = await env.DB.prepare(`
     SELECT c.*, (SELECT COUNT(*) FROM eleves e WHERE e.classe_id = c.id) AS nb_eleves,
       (SELECT COUNT(*) FROM series s JOIN eleves e ON e.id = s.eleve_id WHERE e.classe_id = c.id) AS nb_series,
@@ -413,7 +417,8 @@ async function detailClasse(env, id) {
   for (const p of prog.results) ((etapes[p.eleve_id] ||= {})[p.notion] ||= {})[p.etape] = { fait: p.fait, etoiles: p.etoiles };
   const parties = Object.fromEntries(jx.results.map((j) => [j.eleve_id, j.parties]));
   const eleves = env.COMMUN ? ajouterCartes(env, el.results) : el.results;
-  return json({ classe: { ...c, reglages, partage: !!c.groupe_id }, eleves, grille, etapes, parties, libelles, objectif: { cible: Math.max(1, +reglages.objectif || 50), atteint: ancrees } });
+  const g = env.COMMUN && c.groupe_id ? env.SQLITE.prepare('SELECT g.tresor, g.automaths, ec.name AS ecole, ec.slug AS ecole_slug FROM commun.groupes g LEFT JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.id = ?').get(c.groupe_id) : null;
+  return json({ classe: { ...c, reglages, partage: !!c.groupe_id, ...(g ? { ...g } : {}) }, eleves, grille, etapes, parties, libelles, objectif: { cible: Math.max(1, +reglages.objectif || 50), atteint: ancrees } });
 }
 
 async function modifierClasse(req, env, id) {
@@ -568,7 +573,7 @@ async function listerSignalements(env, me) {
   const { results } = await env.DB.prepare(`
     SELECT s.*, e.pseudo, e.nom AS nom_eleve, c.nom AS classe FROM signalements s
     LEFT JOIN eleves e ON e.id = s.eleve_id LEFT JOIN classes c ON c.id = e.classe_id
-    ${me.admin ? '' : 'WHERE c.enseignant_id = ?'}
+    ${me.admin ? '' : me.partage ? `WHERE ${filtreClasses(me).sql}` : 'WHERE c.enseignant_id = ?'}
     ORDER BY s.traite, s.created_at DESC LIMIT 200`).bind(...(me.admin ? [] : [me.id])).all();
   return json(results);
 }
@@ -800,7 +805,7 @@ async function profPartage(env, s) {
   if (!s.id) throw new HttpError(401, 'Connexion nécessaire.');
   const u = await env.DB.prepare('SELECT id, email, name, role, totp_secret FROM commun.users WHERE id = ?').bind(s.id).first();
   if (!u) throw new HttpError(401, 'Ce compte n’existe plus.');
-  return { id: u.id, email: u.email, prenom: u.name || u.email, nom: '', admin: u.role === 'superadmin', partage: true, totp: !!u.totp_secret };
+  return { id: u.id, email: u.email, prenom: u.name || u.email, nom: '', admin: u.role === 'superadmin', partage: true, totp: !!u.totp_secret, ecoles: ecolesDe(env, u) };
 }
 function eleveActif(env, id) {
   const e = env.SQLITE.prepare(`SELECT e.student_id, s.active, g.automaths FROM eleves e LEFT JOIN commun.students s ON s.id = e.student_id
@@ -817,15 +822,33 @@ function ajouterCartes(env, eleves) {
   const cartes = new Map(env.SQLITE.prepare('SELECT e.id, s.seat, s.emoji_pw, s.active FROM eleves e JOIN commun.students s ON s.id = e.student_id').all().map((c) => [c.id, c]));
   return eleves.map((e) => { const c = cartes.get(e.id); return c ? { ...e, carte: { place: c.seat, emojis: c.emoji_pw, active: !!c.active } } : e; });
 }
-async function listerClassesPartage(env) {
+// Écoles visibles : toutes pour un superadmin (null), sinon celles du compte
+function ecolesDe(env, u) {
+  if (u.role === 'superadmin') return null;
+  return env.SQLITE.prepare('SELECT ecole_id FROM commun.users_ecoles WHERE user_id = ?').all(u.id).map((r) => r.ecole_id);
+}
+// Classes visibles par un admin : celles des groupes de ses écoles (les anciennes classes à code : superadmin seulement)
+const filtreClasses = (me) => (me.admin ? { sql: '1', args: [] }
+  : { sql: 'c.groupe_id IN (SELECT g2.id FROM commun.groupes g2 JOIN commun.users_ecoles ue ON ue.ecole_id = g2.ecole_id WHERE ue.user_id = ?)', args: [me.id] });
+function accesClasse(env, me, classeId, message = 'Classe introuvable.') {
+  if (me.admin) return;
+  const f = filtreClasses(me);
+  if (!classeId || !env.SQLITE.prepare(`SELECT 1 FROM classes c WHERE c.id = ? AND ${f.sql}`).get(classeId, ...f.args)) throw new HttpError(404, message);
+}
+function accesEcole(env, me, ecoleId) {
+  if (!env.SQLITE.prepare('SELECT 1 FROM commun.ecoles WHERE id = ?').get(ecoleId)) throw new HttpError(404, 'École introuvable.');
+  if (!me.admin && !me.ecoles.includes(ecoleId)) throw new HttpError(404, 'École introuvable.');
+}
+async function listerClassesPartage(env, me) {
   partage.synchroniser(env.SQLITE, REGLAGES_DEFAUT);
+  const f = filtreClasses(me);
   const { results } = await env.DB.prepare(`
     SELECT c.*, (SELECT COUNT(*) FROM eleves e WHERE e.classe_id = c.id) AS nb_eleves,
       (SELECT COUNT(*) FROM series s JOIN eleves e ON e.id = s.eleve_id WHERE e.classe_id = c.id) AS nb_series,
-      (c.groupe_id IS NOT NULL) AS partage
-    FROM classes c LEFT JOIN commun.groupes g ON g.id = c.groupe_id
-    WHERE c.groupe_id IS NULL OR g.automaths = 1
-    ORDER BY (c.groupe_id IS NULL), c.groupe_id, c.created_at`).all();
+      (c.groupe_id IS NOT NULL) AS partage, g.ecole_id, ec.name AS ecole, ec.slug AS ecole_slug, g.tresor, g.automaths
+    FROM classes c LEFT JOIN commun.groupes g ON g.id = c.groupe_id LEFT JOIN commun.ecoles ec ON ec.id = g.ecole_id
+    WHERE ${f.sql}
+    ORDER BY (c.groupe_id IS NULL), ec.name COLLATE NOCASE, c.groupe_id, c.created_at`).bind(...f.args).all();
   return json(results.map((c) => ({ ...c, reglages: lireReglages(c) })));
 }
 const sessionEleve = async (env, url, id) => ouvrirSession(env, url, { role: 'eleve', id });
@@ -842,9 +865,13 @@ async function routePartage(req, env, url) {
     return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': await sessionEleve(env, url, e.id) } });
   }
   if (p === '/api/eleve/config' && m === 'GET') {
-    const groupes = env.SQLITE.prepare(`SELECT g.id, g.name, (SELECT MAX(seat) FROM commun.students s WHERE s.groupe_id = g.id AND s.active = 1) AS places
-      FROM commun.groupes g WHERE g.automaths = 1 ORDER BY g.id`).all().filter((g) => g.places);
-    return json({ partage: true, emojis: partage.EMOJIS, groupes });
+    // ?ecole=<slug> : adresse propre à une école, le choix de l'école est déjà fait
+    const slug = url.searchParams.get('ecole');
+    const groupes = env.SQLITE.prepare(`SELECT g.id, g.name, g.ecole_id, (SELECT MAX(seat) FROM commun.students s WHERE s.groupe_id = g.id AND s.active = 1) AS places
+      FROM commun.groupes g JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.automaths = 1 ${slug ? 'AND ec.slug = ?' : ''} ORDER BY g.id`).all(...(slug ? [slug] : [])).filter((g) => g.places);
+    const ids = new Set(groupes.map((g) => g.ecole_id));
+    const ecoles = env.SQLITE.prepare('SELECT id, name FROM commun.ecoles ORDER BY name COLLATE NOCASE').all().filter((e) => ids.has(e.id)).map((e) => ({ ...e }));
+    return json({ partage: true, emojis: partage.EMOJIS, ecoles, groupes });
   }
   if (p === '/api/eleve/carte' && m === 'POST') {
     const b = await body(req), cle = 'eleve|' + ipDe(req);
@@ -893,26 +920,51 @@ async function routePartage(req, env, url) {
     const id = Number(env.SQLITE.prepare("INSERT INTO commun.users (email, name, pw_hash, role) VALUES (?, ?, ?, 'superadmin')").run(email, `${prenom} ${nom}`, partage.hacherMotDePasse(b.motDePasse)).lastInsertRowid);
     return json({ ok: true }, 200, { 'set-cookie': await ouvrirSession(env, url, { role: 'prof', id, partage: true }) });
   }
-  if (p.startsWith('/api/prof/enseignants') || p.startsWith('/api/prof/moncompte') || p.startsWith('/api/prof/groupes') || /^\/api\/prof\/classes\/\d+\/(eleves|cartes)$/.test(p)) {
+  if (p.startsWith('/api/prof/enseignants') || p.startsWith('/api/prof/moncompte') || p.startsWith('/api/prof/groupes') || p.startsWith('/api/prof/ecoles') || /^\/api\/prof\/classes\/\d+\/(eleves|cartes|import|groupe)$/.test(p)) {
     const me = await exigerProf(req, env);
     if (me.installation) throw new HttpError(403, 'Crée d’abord ton compte superadmin.');
     if (p.startsWith('/api/prof/enseignants')) return comptes(req, env, me, p, m);
     if (p.startsWith('/api/prof/moncompte')) return monCompte(req, env, me, p, m);
-    // Nouveau groupe d'élèves (cartes comme celles de la chasse au trésor)
+    if (p.startsWith('/api/prof/ecoles')) return ecoles(req, env, me, p, m);
+    // Nouveau groupe d'élèves dans une école (cartes comme celles de la chasse au trésor)
     if (p === '/api/prof/groupes' && m === 'POST') {
       const b = await body(req);
-      const nom = String(b.nom || '').trim().replace(/[<>]/g, '').slice(0, 40), nb = Math.trunc(+b.nb);
+      const nom = String(b.nom || '').trim().replace(/[<>]/g, '').slice(0, 40), nb = Math.trunc(+b.nb), ecoleId = +b.ecoleId;
+      accesEcole(env, me, ecoleId);
       if (!nom) throw new HttpError(400, 'Donne un nom au groupe.');
-      if (!(nb >= 1 && nb <= 40)) throw new HttpError(400, 'Entre 1 et 40 élèves.');
-      if (env.SQLITE.prepare('SELECT 1 FROM commun.groupes WHERE name = ? COLLATE NOCASE').get(nom)) throw new HttpError(400, 'Un groupe porte déjà ce nom.');
-      const gid = partage.creerGroupe(env.SQLITE, nom, nb);
+      if (!(nb >= 0 && nb <= 40)) throw new HttpError(400, 'Entre 0 et 40 élèves.');
+      if (env.SQLITE.prepare('SELECT 1 FROM commun.groupes WHERE ecole_id = ? AND name = ? COLLATE NOCASE').get(ecoleId, nom)) throw new HttpError(400, 'Un groupe de cette école porte déjà ce nom.');
+      const gid = partage.creerGroupe(env.SQLITE, ecoleId, nom, nb);
       partage.synchroniser(env.SQLITE, REGLAGES_DEFAUT);
       const c = env.SQLITE.prepare('SELECT id, code FROM classes WHERE groupe_id = ?').get(gid);
       return json({ ok: true, id: c.id, code: c.code }, 201);
     }
-    if ((r = p.match(/^\/api\/prof\/classes\/(\d+)\/(eleves|cartes)$/))) {
+    if ((r = p.match(/^\/api\/prof\/classes\/(\d+)\/(eleves|cartes|import|groupe)$/))) {
+      accesClasse(env, me, +r[1]);
       const c = env.SQLITE.prepare('SELECT * FROM classes WHERE id = ?').get(+r[1]);
       if (!c || !c.groupe_id) throw new HttpError(404, 'Cette classe n’a pas de cartes élèves.');
+      // Liste de prénoms, un par ligne : une carte par élève, places en trop désactivées
+      if (r[2] === 'import' && m === 'POST') {
+        const b = await body(req);
+        const noms = (Array.isArray(b.noms) ? b.noms : []).map((n) => String(n).trim().replace(/\s+/g, ' ').replace(/[<>]/g, '').slice(0, 30)).filter(Boolean);
+        if (!noms.length) throw new HttpError(400, 'Colle au moins un prénom.');
+        if (noms.length > 40) throw new HttpError(400, '40 élèves au plus par groupe.');
+        partage.importerListe(env.SQLITE, c.groupe_id, noms);
+        partage.synchroniser(env.SQLITE, REGLAGES_DEFAUT);
+        return json({ ok: true, total: noms.length });
+      }
+      // Nom du groupe, et visibilité dans chaque application
+      if (r[2] === 'groupe' && m === 'PATCH') {
+        const b = await body(req);
+        const g = env.SQLITE.prepare('SELECT * FROM commun.groupes WHERE id = ?').get(c.groupe_id);
+        const nom = b.nom === undefined ? g.name : String(b.nom).trim().replace(/[<>]/g, '').slice(0, 40);
+        if (!nom) throw new HttpError(400, 'Donne un nom au groupe.');
+        if (nom !== g.name && env.SQLITE.prepare('SELECT 1 FROM commun.groupes WHERE ecole_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(g.ecole_id, nom, g.id)) throw new HttpError(400, 'Un groupe de cette école porte déjà ce nom.');
+        const tresor = b.tresor === undefined ? g.tresor : b.tresor ? 1 : 0, automaths = b.automaths === undefined ? g.automaths : b.automaths ? 1 : 0;
+        env.SQLITE.prepare('UPDATE commun.groupes SET name = ?, tresor = ?, automaths = ? WHERE id = ?').run(nom, tresor, automaths, g.id);
+        partage.synchroniser(env.SQLITE, REGLAGES_DEFAUT);
+        return json({ ok: true });
+      }
       if (r[2] === 'eleves' && m === 'POST') {
         const nb = Math.trunc(+(await body(req)).nb);
         if (!(nb >= 1 && nb <= 40)) throw new HttpError(400, 'Entre 1 et 40 élèves.');
@@ -926,13 +978,42 @@ async function routePartage(req, env, url) {
   return null;
 }
 
+// Écoles : liste (celles du compte), création et renommage (superadmin)
+async function ecoles(req, env, me, p, m) {
+  const db = env.SQLITE;
+  if (p === '/api/prof/ecoles' && m === 'GET') {
+    const liste = db.prepare(`SELECT e.id, e.name, e.slug, (SELECT COUNT(*) FROM commun.groupes g WHERE g.ecole_id = e.id) AS nb_groupes
+      FROM commun.ecoles e ORDER BY e.name COLLATE NOCASE`).all().map((e) => ({ ...e }));
+    return json(me.admin ? liste : liste.filter((e) => me.ecoles.includes(e.id)));
+  }
+  if (!me.admin) throw new HttpError(403, 'Réservé au superadmin.');
+  const b = await body(req);
+  const nom = String(b.nom || '').trim().replace(/[<>]/g, '').slice(0, 80);
+  if (!nom) throw new HttpError(400, 'Donne un nom à l’école.');
+  if (p === '/api/prof/ecoles' && m === 'POST') {
+    const nb = Math.trunc(+b.nb || 0);
+    if (b.groupesHabituels && !(nb >= 1 && nb <= 40)) throw new HttpError(400, 'Entre 1 et 40 élèves par groupe.');
+    const id = partage.creerEcole(db, nom, !!b.groupesHabituels, nb);
+    partage.synchroniser(db, REGLAGES_DEFAUT);
+    return json({ ok: true, id }, 201);
+  }
+  const r = p.match(/^\/api\/prof\/ecoles\/(\d+)$/);
+  if (r && m === 'PATCH') {
+    accesEcole(env, me, +r[1]);
+    db.prepare('UPDATE commun.ecoles SET name = ? WHERE id = ?').run(nom, +r[1]);
+    return json({ ok: true });
+  }
+  throw new HttpError(404, 'Route inconnue.');
+}
+
 // Comptes (superadmin) : mêmes règles que dans la chasse au trésor
 async function comptes(req, env, me, p, m) {
   if (!me.admin) throw new HttpError(403, 'Réservé au superadmin.');
   const db = env.SQLITE;
   if (p === '/api/prof/enseignants' && m === 'GET') {
-    return json(db.prepare(`SELECT id, email, name, role, (totp_secret IS NOT NULL) AS totp, created_at FROM commun.users
-      ORDER BY role = 'superadmin' DESC, name COLLATE NOCASE`).all().map((u) => ({ ...u })));
+    return json(db.prepare(`SELECT id, email, name, role, (totp_secret IS NOT NULL) AS totp, created_at,
+      (SELECT group_concat(ecole_id) FROM commun.users_ecoles WHERE user_id = u.id) AS ecoles FROM commun.users u
+      ORDER BY role = 'superadmin' DESC, name COLLATE NOCASE`).all().map((u) => ({ ...u, ecoles: u.ecoles ? String(u.ecoles).split(',').map(Number) : [] })));
   }
   if (p === '/api/prof/enseignants' && m === 'POST') {
     const b = await body(req);
@@ -941,13 +1022,27 @@ async function comptes(req, env, me, p, m) {
     if (!name) throw new HttpError(400, 'Indique le nom.');
     verifierMdpFort(b.motDePasse);
     const role = b.role === 'superadmin' ? 'superadmin' : 'admin';
-    try { db.prepare('INSERT INTO commun.users (email, name, pw_hash, role) VALUES (?, ?, ?, ?)').run(email, name, partage.hacherMotDePasse(b.motDePasse), role); }
+    let id;
+    try { id = Number(db.prepare('INSERT INTO commun.users (email, name, pw_hash, role) VALUES (?, ?, ?, ?)').run(email, name, partage.hacherMotDePasse(b.motDePasse), role).lastInsertRowid); }
     catch (e) { if (String(e).includes('UNIQUE')) throw new HttpError(400, 'Un compte existe déjà avec cette adresse.'); throw e; }
+    for (const ec of Array.isArray(b.ecoles) ? b.ecoles : []) db.prepare('INSERT OR IGNORE INTO commun.users_ecoles (user_id, ecole_id) SELECT ?, id FROM commun.ecoles WHERE id = ?').run(id, +ec);
     return json({ ok: true }, 201);
   }
-  const r = p.match(/^\/api\/prof\/enseignants\/(\d+)$/);
+  const r = p.match(/^\/api\/prof\/enseignants\/(\d+)(\/ecoles)?$/);
   const u = r && db.prepare('SELECT * FROM commun.users WHERE id = ?').get(+r[1]);
   if (!u) throw new HttpError(404, 'Compte introuvable.');
+  // Écoles du compte (un superadmin les voit toutes)
+  if (r[2] && m === 'PUT') {
+    const b = await body(req);
+    const ids = (Array.isArray(b.ecoles) ? b.ecoles : []).map(Number).filter((id) => db.prepare('SELECT 1 FROM commun.ecoles WHERE id = ?').get(id));
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM commun.users_ecoles WHERE user_id = ?').run(u.id);
+      for (const id of ids) db.prepare('INSERT INTO commun.users_ecoles (user_id, ecole_id) VALUES (?, ?)').run(u.id, id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return json({ ok: true });
+  }
   if (m === 'PATCH') {
     // Nouveau mot de passe donné par le superadmin : la double authentification est retirée (comme dans la chasse au trésor)
     const b = await body(req);
@@ -1001,15 +1096,16 @@ async function cartesHTML(env, url, c) {
   const { default: QRCode } = await import('qrcode');
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const st = env.SQLITE.prepare('SELECT * FROM commun.students WHERE groupe_id = ? AND active = 1 ORDER BY seat').all(c.groupe_id);
+  const ecole = env.SQLITE.prepare('SELECT ec.name, ec.slug FROM commun.groupes g JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.id = ?').get(c.groupe_id);
   const cartes = await Promise.all(st.map(async (s) => {
     const svg = await QRCode.toString(`${url.origin}/q/${s.qr_token}`, { type: 'svg', margin: 1 });
-    return `<div class="c"><h2>${esc(c.nom)} · élève ${s.seat}</h2>${svg}<p class="pw">${esc(s.emoji_pw)}</p><p class="nm">Prénom : ${s.name ? `<b>${esc(s.name)}</b>` : '______________'}</p></div>`;
+    return `<div class="c">${ecole ? `<p class="ec">${esc(ecole.name)}</p>` : ''}<h2>${esc(c.nom)} · élève ${s.seat}</h2>${svg}<p class="pw">${esc(s.emoji_pw)}</p><p class="nm">Prénom : ${s.name ? `<b>${esc(s.name)}</b>` : '______________'}</p></div>`;
   }));
   const html = `<!doctype html><meta charset="utf-8"><title>Cartes ${esc(c.nom)}</title>
 <style>body{font-family:system-ui,sans-serif;margin:12px}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .c{border:1.5px dashed #999;border-radius:10px;padding:10px;text-align:center;break-inside:avoid}.c svg{width:120px;height:120px}
-h2{margin:0 0 4px;font-size:18px}.pw{font-size:22px;margin:4px 0}.nm{margin:4px 0 0;font-size:14px}.np{margin-bottom:12px}@media print{.np{display:none}}</style>
-<p class="np"><button onclick="print()">Imprimer</button> ${st.length} carte(s), à découper. Le QR code connecte l'élève à ${esc(url.host)} ; le mot de passe en emojis sert aussi pour la chasse au trésor, si le groupe y est activé.</p>
+h2{margin:0 0 4px;font-size:18px}.ec{margin:0;font-size:12px;color:#555}.pw{font-size:22px;margin:4px 0}.nm{margin:4px 0 0;font-size:14px}.np{margin-bottom:12px}@media print{.np{display:none}}</style>
+<p class="np"><button onclick="print()">Imprimer</button> ${st.length} carte(s), à découper.${ecole ? ` Adresse de l'école : ${esc(url.origin)}/?ecole=${esc(ecole.slug)}.` : ''} Le QR code connecte l'élève à ${esc(url.host)} ; le mot de passe en emojis sert aussi pour la chasse au trésor, si le groupe y est activé.</p>
 <div class="g">${cartes.join('')}</div>`;
   return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
