@@ -4,6 +4,8 @@
 	"name": "maths-plateforme",
 	"main": "src/index.js",
 	"compatibility_date": "2025-09-01",
+	// src/partage.js (base commune, utilisée seulement sur le VPS) importe node:crypto
+	"compatibility_flags": ["nodejs_compat"],
 	"assets": {
 		"directory": "./public",
 		"binding": "ASSETS",
