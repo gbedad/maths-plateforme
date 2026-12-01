@@ -62,6 +62,10 @@ async function afficherCarte() {
   const g = $('#ctGroupe'), ec = $('#ctEcole');
   ec.innerHTML = (CARTE.ecoles.length > 1 ? '<option value="">Choisis</option>' : '') + CARTE.ecoles.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
   $('#ctEcoleF').hidden = CARTE.ecoles.length < 2;
+  // École retenue (adresse ?ecole=… ou appareil) : on peut revenir à la liste de toutes les écoles
+  $('#ctEcoleFixe').hidden = !(ecole && CARTE.ecoles.length === 1);
+  $('#ctEcoleNom').textContent = CARTE.ecoles[0]?.name || '';
+  $('#ctChangerEcole').onclick = () => { store.set('mpe-ecole', ''); const u = new URL(location.href); u.searchParams.delete('ecole'); history.replaceState(null, '', u); afficherCarte(); };
   const majPlaces = () => { const x = CARTE.groupes.find((y) => y.id === +g.value); $('#ctPlace').innerHTML = x ? Array.from({ length: x.places }, (_, i) => `<option>${i + 1}</option>`).join('') : ''; };
   const majGroupes = () => { g.innerHTML = '<option value="">Choisis</option>' + CARTE.groupes.filter((x) => x.ecole_id === +ec.value).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join(''); majPlaces(); };
   ec.onchange = majGroupes; g.onchange = majPlaces; majGroupes();
