@@ -21,6 +21,7 @@
     <p>Connecte-toi avec ton adresse e-mail et ton mot de passe.</p>
     <div class="field"><label for="lgEmail">Adresse e-mail</label><input id="lgEmail" type="email" autocomplete="username" placeholder="prenom.nom@exemple.fr"></div>
     <div class="field"><label for="lgPass">Mot de passe</label><div class="pw-wrap"><input id="lgPass" type="password" required autocomplete="current-password"><button type="button" class="pw-eye" aria-label="Afficher le mot de passe" aria-pressed="false" title="Afficher / masquer"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle class="o" cx="12" cy="12" r="3"/><path class="barre" d="M4 4l16 16"/></svg></button></div></div>
+    <div class="field" id="lgTotpF" hidden><label for="lgTotp">Code de vérification (application d'authentification)</label><input id="lgTotp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456"></div>
     <p class="err" id="lgErr" role="alert"></p>
     <button class="btn" type="submit">Se connecter</button>
   </form>

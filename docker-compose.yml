@@ -1,0 +1,33 @@
+# Variante complète : automaths + son propre Caddy (ports 80 et 443 libres sur le VPS)
+services:
+  app:
+    build: .
+    container_name: automaths-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Base commune avec la chasse au trésor (groupes, élèves, comptes admin)
+      - COMMUN_DB=/commun/commun.sqlite
+    volumes:
+      - ./data:/data
+      - ${COMMUN_DIR:-/opt/commun}:/commun
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  caddy_data:
+  caddy_config:
