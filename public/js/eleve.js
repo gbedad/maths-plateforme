@@ -51,13 +51,20 @@ const garderCodeClasse = (c) => { c = String(c || '').trim().toUpperCase(); if (
 // Mode partagé avec la chasse au trésor : connexion avec la carte de l'élève
 let CARTE = null, EMOJIS_CHOISIS = [];
 async function afficherCarte() {
-  try { CARTE = await api('/api/eleve/config'); } catch { CARTE = null; }
+  // Adresse propre à une école (?ecole=…) : gardée sur l'appareil pour les connexions suivantes
+  const slug = new URLSearchParams(location.search).get('ecole');
+  if (slug) store.set('mpe-ecole', slug);
+  const ecole = slug || store.get('mpe-ecole');
+  try { CARTE = await api('/api/eleve/config' + (ecole ? '?ecole=' + encodeURIComponent(ecole) : '')); } catch { CARTE = null; }
+  if (CARTE?.partage && ecole && !CARTE.groupes.length) { store.set('mpe-ecole', ''); CARTE = await api('/api/eleve/config').catch(() => null); }
   if (!CARTE?.partage) return false;
   $('#loginForm').hidden = true; $('#carteForm').hidden = false;
-  const g = $('#ctGroupe');
-  g.innerHTML = '<option value="">Choisis</option>' + CARTE.groupes.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  const g = $('#ctGroupe'), ec = $('#ctEcole');
+  ec.innerHTML = (CARTE.ecoles.length > 1 ? '<option value="">Choisis</option>' : '') + CARTE.ecoles.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  $('#ctEcoleF').hidden = CARTE.ecoles.length < 2;
   const majPlaces = () => { const x = CARTE.groupes.find((y) => y.id === +g.value); $('#ctPlace').innerHTML = x ? Array.from({ length: x.places }, (_, i) => `<option>${i + 1}</option>`).join('') : ''; };
-  g.onchange = majPlaces; majPlaces();
+  const majGroupes = () => { g.innerHTML = '<option value="">Choisis</option>' + CARTE.groupes.filter((x) => x.ecole_id === +ec.value).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join(''); majPlaces(); };
+  ec.onchange = majGroupes; g.onchange = majPlaces; majGroupes();
   const majChoisis = () => { $('#ctChoisis').innerHTML = [0, 1, 2].map((i) => `<span>${EMOJIS_CHOISIS[i] || ''}</span>`).join(''); };
   $('#ctGrille').innerHTML = CARTE.emojis.map((e) => `<button type="button" data-emoji="${e}" aria-label="${e}">${e}</button>`).join('');
   $('#ctGrille').onclick = (e) => { const b = e.target.closest('[data-emoji]'); if (b && EMOJIS_CHOISIS.length < 3) { EMOJIS_CHOISIS.push(b.dataset.emoji); majChoisis(); } };

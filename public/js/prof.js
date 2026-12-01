@@ -65,7 +65,11 @@ function renderNav() {
   $('#nav').innerHTML = `<button data-vue="classes">Vue d'ensemble</button>
     ${(() => {
       const btn = (c, prof) => `<button data-vue="classe-${c.id}"><span>${esc(c.nom)}${prof ? `<small class="nav-prof">${esc(c.enseignant || 'sans enseignant')}</small>` : ''}</span><span class="enligne" data-cl="${c.id}" title="Élèves en ligne"></span><span class="pill">${esc(c.niveau)}</span></button>`;
-      if (MOI?.partage) return '<div class="sep">Groupes</div>' + CLASSES.map((c) => btn(c)).join('');
+      if (MOI?.partage) {
+        const ecoles = [...new Map(CLASSES.filter((c) => c.partage).map((c) => [c.ecole_id, c.ecole])).entries()];
+        return ecoles.map(([id, nom]) => `<div class="sep">${esc(nom || 'École')}</div>` + CLASSES.filter((c) => c.ecole_id === id && c.automaths).map((c) => btn(c)).join('')).join('')
+          + (CLASSES.some((c) => !c.partage) ? '<div class="sep">Anciennes classes</div>' + CLASSES.filter((c) => !c.partage).map((c) => btn(c)).join('') : '');
+      }
       const miennes = CLASSES.filter((c) => c.enseignant_id === MOI?.id), autres = CLASSES.filter((c) => c.enseignant_id !== MOI?.id);
       return (miennes.length ? '<div class="sep">Mes classes</div>' + miennes.map((c) => btn(c)).join('') : '')
         + (autres.length ? '<div class="sep">Classes des autres enseignants</div>' + autres.map((c) => btn(c, true)).join('') : '');
@@ -149,23 +153,50 @@ function vueClasses() {
 }
 
 // Mode partagé : les classes sont les groupes de la chasse au trésor, les élèves se connectent avec leur carte
-function vueGroupes() {
+// Base commune : les classes sont les groupes, rangés par école ; les élèves se connectent avec leur carte
+let ECOLES = [];
+async function vueGroupes() {
+  try { ECOLES = await api('/api/prof/ecoles'); } catch (e) { toast(e.message); }
+  const parEcole = ECOLES.map((ec) => ({ ec, groupes: CLASSES.filter((c) => c.ecole_id === ec.id) }));
+  const anciennes = CLASSES.filter((c) => !c.partage);
+  const carte = (c) => `<button class="kpi" data-vue="classe-${c.id}" style="text-align:left;cursor:pointer;display:grid;gap:4px;${c.partage && !c.automaths ? 'opacity:.55' : ''}">
+      <span class="k">${esc(c.niveau)}${c.partage ? (c.automaths ? '' : ' · masqué dans automaths') : ' · ancienne classe'}</span><span class="v" style="font-size:1.2rem">${esc(c.nom)}</span>${c.partage ? '' : `<span class="code" style="font-size:1.1rem">${esc(c.code)}</span>`}
+      <span style="color:var(--ink-soft);font-size:.85rem">${c.nb_eleves} élève${c.nb_eleves > 1 ? 's' : ''} · ${c.nb_series} série${c.nb_series > 1 ? 's' : ''}</span><span class="enligne long" data-cl="${c.id}"></span></button>`;
   $('#main').innerHTML = `
-    <div class="head"><div class="eyebrow">Administration</div><h1>Groupes</h1><p>Les groupes et les élèves sont dans la base commune, avec la chasse au trésor. Chaque élève se connecte avec sa carte : le QR code, ou son groupe, son numéro et ses 3 emojis.</p></div>
-    <form class="card inline-form" id="newGroupe">
+    <div class="head"><div class="eyebrow">Administration</div><h1>Écoles et groupes</h1><p>Les écoles, les groupes et les élèves sont communs avec la chasse au trésor. Chaque élève se connecte avec sa carte : le QR code, ou son école, son groupe, son numéro et ses 3 emojis.</p></div>
+    ${ECOLES.length ? `<form class="card inline-form" id="newGroupe">
       <div class="field"><label for="ngNom">Nouveau groupe</label><input id="ngNom" required maxlength="40" placeholder="ex. 4e B"></div>
-      <div class="field" style="flex:0 1 140px"><label for="ngNb">Nombre d'élèves</label><input id="ngNb" type="number" min="1" max="40" value="24" required></div>
+      ${ECOLES.length > 1 ? `<div class="field"><label for="ngEc">École</label><select id="ngEc">${ECOLES.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select></div>` : `<input type="hidden" id="ngEc" value="${ECOLES[0].id}">`}
+      <div class="field" style="flex:0 1 140px"><label for="ngNb">Nombre d'élèves</label><input id="ngNb" type="number" min="0" max="40" value="24" required></div>
       <button class="btn" type="submit">Créer le groupe</button>
-    </form>
-    <p class="mini">Un groupe créé ici n'apparaît pas dans la chasse au trésor ; on peut l'y activer depuis son espace admin.</p>
-    <div class="kpis">${CLASSES.map((c) => `<button class="kpi" data-vue="classe-${c.id}" style="text-align:left;cursor:pointer;display:grid;gap:4px">
-      <span class="k">${esc(c.niveau)}${c.partage ? '' : ' · ancienne classe'}</span><span class="v" style="font-size:1.2rem">${esc(c.nom)}</span>${c.partage ? '' : `<span class="code" style="font-size:1.1rem">${esc(c.code)}</span>`}
-      <span style="color:var(--ink-soft);font-size:.85rem">${c.nb_eleves} élève${c.nb_eleves > 1 ? 's' : ''} · ${c.nb_series} série${c.nb_series > 1 ? 's' : ''}</span><span class="enligne long" data-cl="${c.id}"></span></button>`).join('') || '<div class="card empty">Aucun groupe pour l\'instant.</div>'}</div>`;
+    </form>` : '<div class="card empty">Aucune école ne t\'est encore attribuée. Demande au superadmin.</div>'}
+    ${parEcole.map(({ ec, groupes }) => `<div class="ecole-bloc"><h2 style="margin:22px 0 4px">${esc(ec.name)}</h2>
+      <p class="mini" style="margin:0 0 10px">Adresse pour les élèves : <code>${esc(location.origin)}/?ecole=${esc(ec.slug)}</code>${MOI.admin ? ` · <button class="linkbtn" data-renommer="${ec.id}">Renommer l'école</button>` : ''}</p>
+      <div class="kpis">${groupes.map(carte).join('') || '<div class="card empty">Aucun groupe dans cette école.</div>'}</div></div>`).join('')}
+    ${anciennes.length ? `<h2 style="margin:22px 0 10px">Anciennes classes (code de classe)</h2><div class="kpis">${anciennes.map(carte).join('')}</div>` : ''}
+    ${MOI.admin ? `<form class="card" id="newEcole" style="display:grid;gap:10px;margin-top:22px"><h3>Nouvelle école</h3>
+      <div class="inline-form"><div class="field"><label for="neNom">Nom de l'école</label><input id="neNom" required maxlength="80" placeholder="ex. Collège Jean Jaurès"></div>
+      <label class="vrow" style="flex:1 1 260px"><input type="checkbox" id="neHab" checked><span><b>Créer les 8 groupes habituels</b><small>Orion, Lyra, Véga, Sirius, Altaïr, Pégase, Cassiopée, Andromède</small></span></label>
+      <div class="field" style="flex:0 1 140px"><label for="neNb">Élèves par groupe</label><input id="neNb" type="number" min="1" max="40" value="6"></div>
+      <button class="btn" type="submit">Créer l'école</button></div>
+      <p class="mini" style="margin:0">Pense ensuite à rattacher les comptes des enseignants à cette école (menu Comptes).</p></form>` : ''}`;
   afficherPresence();
-  $('#main .kpis').addEventListener('click', (e) => { const b = e.target.closest('[data-vue]'); if (b) aller(b.dataset.vue); });
-  $('#newGroupe').addEventListener('submit', async (e) => {
+  $('#main').onclick = async (e) => {
+    const b = e.target.closest('[data-vue]'); if (b) return aller(b.dataset.vue);
+    const rn = e.target.closest('[data-renommer]');
+    if (rn) {
+      const ec = ECOLES.find((x) => x.id === +rn.dataset.renommer);
+      rn.outerHTML = `<form class="inline-form" id="rnEcole" style="display:inline-flex;gap:6px"><input name="n" value="${esc(ec.name)}" maxlength="80" aria-label="Nom de l'école" required><button class="btn sm">OK</button></form>`;
+      $('#rnEcole').onsubmit = async (ev) => { ev.preventDefault(); try { await api('/api/prof/ecoles/' + ec.id, { method: 'PATCH', body: { nom: ev.target.n.value } }); await chargerClasses(); vueGroupes(); toast('École renommée.'); } catch (err) { toast(err.message); } };
+    }
+  };
+  $('#newGroupe')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const c = await api('/api/prof/groupes', { method: 'POST', body: { nom: $('#ngNom').value, nb: +$('#ngNb').value } }); await chargerClasses(); toast('Groupe créé. Imprime les cartes des élèves.'); aller('classe-' + c.id); } catch (err) { toast(err.message); }
+    try { const c = await api('/api/prof/groupes', { method: 'POST', body: { nom: $('#ngNom').value, nb: +$('#ngNb').value, ecoleId: +$('#ngEc').value } }); await chargerClasses(); toast('Groupe créé. Imprime les cartes des élèves.'); aller('classe-' + c.id); } catch (err) { toast(err.message); }
+  });
+  $('#newEcole')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('/api/prof/ecoles', { method: 'POST', body: { nom: $('#neNom').value, groupesHabituels: $('#neHab').checked, nb: +$('#neNb').value } }); await chargerClasses(); toast('École créée.'); vueGroupes(); } catch (err) { toast(err.message); }
   });
 }
 
@@ -192,9 +223,16 @@ async function vueClasse(id) {
         <td style="white-space:nowrap">${ef.faites}/7 · <span class="stars" style="font-size:.9rem">★</span>${ef.etoiles}</td><td><button class="btn sm ghost" data-fiche="${e.id}" data-n="${n}">Fiche</button></td></tr>`; }).join('')}</table></div></div>`;
   }).join('');
   $('#main').innerHTML = `
-    <div class="head"><div class="eyebrow">${c.partage ? 'Groupe' : 'Classe'} · ${esc(c.niveau)}${!MOI?.partage && c.enseignant_id !== MOI?.id ? ` · ${esc(CLASSES.find((x) => x.id === c.id)?.enseignant || 'sans enseignant')}` : ''}</div><h1>${esc(c.nom)}</h1>${c.partage ? `<p>Les élèves se connectent avec leur carte (QR code, ou groupe + numéro + 3 emojis).</p>
+    <div class="head"><div class="eyebrow">${c.partage ? 'Groupe' : 'Classe'} · ${esc(c.niveau)}${!MOI?.partage && c.enseignant_id !== MOI?.id ? ` · ${esc(CLASSES.find((x) => x.id === c.id)?.enseignant || 'sans enseignant')}` : ''}</div><h1>${esc(c.nom)}</h1>${c.partage ? `<p>${esc(c.ecole || '')} · Les élèves se connectent avec leur carte (QR code, ou école + groupe + numéro + 3 emojis).</p>
       <div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="/api/prof/classes/${c.id}/cartes" target="_blank" rel="noopener">Imprimer les cartes</a>
       <form id="ajoutEleves" class="inline-form" style="gap:6px"><label class="mini" for="aeNb">Ajouter</label><input id="aeNb" type="number" min="1" max="40" value="1" class="small-input" style="width:5em"><button class="btn sm ghost">élève(s)</button></form></div>` : `<p>Code à donner aux élèves : <span class="code">${esc(c.code)}</span></p>`}</div>
+    ${c.partage ? `<div class="card" id="groupeCard" style="display:grid;gap:12px"><h3>Groupe</h3>
+      <form class="inline-form" id="grNom" style="gap:6px"><label class="mini" for="grN">Nom</label><input id="grN" value="${esc(c.nom)}" maxlength="40" required><button class="btn sm ghost">Renommer</button></form>
+      <div class="vis"><label class="vrow"><input type="checkbox" data-app="automaths" ${c.automaths ? 'checked' : ''}><span><b>Visible dans automaths</b><small>Décoché : les élèves de ce groupe ne peuvent plus se connecter ici.</small></span></label>
+        <label class="vrow"><input type="checkbox" data-app="tresor" ${c.tresor ? 'checked' : ''}><span><b>Visible dans la chasse au trésor</b><small>Même réglage que « Désactiver / Réactiver le groupe » dans la chasse au trésor.</small></span></label></div>
+      <details><summary><b>Importer la liste des élèves</b></summary>
+        <form id="importListe" style="display:grid;gap:8px;margin-top:8px"><p class="mini" style="margin:0">Un prénom par ligne, dans l'ordre des cartes (élève 1, 2, 3…). Les cartes manquantes sont créées ; les places en trop sont désactivées. Les cartes déjà imprimées restent valables.</p>
+        <textarea id="ilNoms" rows="8" placeholder="Léa&#10;Tom&#10;Inès"></textarea><div><button class="btn sm">Importer</button></div></form></details></div>` : ''}
     <div class="kpis"><div class="kpi"><div class="k">Élèves</div><div class="v">${d.eleves.length}</div><span class="enligne long" data-cl="${c.id}"></span></div>
       <div class="kpi"><div class="k">Compétences ancrées</div><div class="v">${o.atteint}</div></div>
       <div class="kpi"><div class="k">Objectif de classe</div><div class="bar" style="margin:10px 0 6px"><i style="width:${Math.min(100, (o.atteint / o.cible) * 100)}%"></i></div>
@@ -215,6 +253,19 @@ async function vueClasse(id) {
       <div class="row" style="margin-top:12px;gap:8px;align-items:center"><label for="mtNb" class="mini">Calculs par série</label><select id="mtNb">${[10, 12, 20, 30].map((n) => `<option ${(r.melange?.nb || 12) === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span class="mini" id="mtEtat"></span></div></div>
     ${c.partage ? '' : '<div><button class="btn danger" id="delClasse">Supprimer la classe et ses résultats</button></div>'}`;
+  $('#grNom')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api(`/api/prof/classes/${id}/groupe`, { method: 'PATCH', body: { nom: $('#grN').value } }); toast('Groupe renommé.'); await chargerClasses(); vueClasse(id); } catch (err) { toast(err.message); }
+  });
+  $('#groupeCard')?.addEventListener('change', async (e) => {
+    const app = e.target.dataset.app; if (!app) return;
+    try { await api(`/api/prof/classes/${id}/groupe`, { method: 'PATCH', body: { [app]: e.target.checked } }); toast('Réglage enregistré.'); await chargerClasses(); } catch (err) { toast(err.message); }
+  });
+  $('#importListe')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const noms = $('#ilNoms').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    try { const r = await api(`/api/prof/classes/${id}/import`, { method: 'POST', body: { noms } }); toast(`${r.total} élève(s) importé(s). Imprime les nouvelles cartes s'il y en a.`); await chargerClasses(); vueClasse(id); } catch (err) { toast(err.message); }
+  });
   $('#ajoutEleves')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await api(`/api/prof/classes/${id}/eleves`, { method: 'POST', body: { nb: +$('#aeNb').value } }); toast('Élève(s) ajouté(s). Imprime leurs cartes.'); await chargerClasses(); vueClasse(id); } catch (err) { toast(err.message); }
@@ -402,21 +453,31 @@ async function lireFichier(e) {
 }
 
 /* ---------- Comptes de la base commune (mêmes comptes que la chasse au trésor) ---------- */
-function vueComptes(liste) {
-  $('#main').innerHTML = `<div class="head"><div class="eyebrow">Administration</div><h1>Comptes</h1><p>Ces comptes servent dans automaths et dans la chasse au trésor. Chaque compte voit tous les groupes ; seul un superadmin gère les comptes et la banque d'exercices. Donne à la personne son adresse et le mot de passe provisoire : elle le change dans « Mon compte ».</p></div>
+async function vueComptes(liste) {
+  try { ECOLES = await api('/api/prof/ecoles'); } catch {}
+  const cases = (sel, prefix) => ECOLES.map((e) => `<label class="tc tous"><input type="checkbox" data-${prefix}="${e.id}" ${sel.includes(e.id) ? 'checked' : ''}><span>${esc(e.name)}</span></label>`).join('');
+  $('#main').innerHTML = `<div class="head"><div class="eyebrow">Administration</div><h1>Comptes</h1><p>Ces comptes servent dans automaths et dans la chasse au trésor. Un admin voit les groupes des écoles cochées ; un superadmin voit tout, gère les comptes, les écoles et la banque d'exercices. Donne à la personne son adresse et le mot de passe provisoire : elle le change dans « Mon compte ».</p></div>
     <form class="card inline-form" id="newCompte">
       <div class="field"><label for="ncpNom">Nom</label><input id="ncpNom" required maxlength="60"></div>
       <div class="field" style="flex:2 1 220px"><label for="ncpEmail">Adresse e-mail</label><input id="ncpEmail" type="email" required></div>
       <div class="field"><label for="ncpPass">Mot de passe provisoire</label><input id="ncpPass" required minlength="8" autocomplete="new-password"></div>
       <div class="field" style="flex:0 1 150px"><label for="ncpRole">Rôle</label><select id="ncpRole"><option value="admin">admin</option><option value="superadmin">superadmin</option></select></div>
+      <div class="field" style="flex:1 1 100%"><label>Écoles (pour un admin)</label><div class="tables-choix" id="ncpEc">${cases(ECOLES.length === 1 ? [ECOLES[0].id] : [], 'nce')}</div></div>
       <button class="btn" type="submit">Créer le compte</button>
     </form>
-    <div class="card"><div class="tbl-wrap"><table><tr><th>Compte</th><th>Rôle</th><th>Double authentification</th><th></th></tr>
-    ${liste.map((t) => `<tr><td><b>${esc(t.name || '')}</b><br><small>${esc(t.email)}</small></td><td>${t.role === 'superadmin' ? '<span class="pill">superadmin</span>' : 'admin'}</td><td>${t.totp ? '<span class="pill ok">activée</span>' : '—'}</td>
+    <div class="card"><div class="tbl-wrap"><table><tr><th>Compte</th><th>Rôle</th><th>Écoles</th><th>Double authentification</th><th></th></tr>
+    ${liste.map((t) => `<tr><td><b>${esc(t.name || '')}</b><br><small>${esc(t.email)}</small></td><td>${t.role === 'superadmin' ? '<span class="pill">superadmin</span>' : 'admin'}</td>
+      <td>${t.role === 'superadmin' ? '<span class="mini">toutes</span>' : `<div class="tables-choix" data-ecu="${t.id}">${cases(t.ecoles, 'ec')}</div>`}</td><td>${t.totp ? '<span class="pill ok">activée</span>' : '—'}</td>
       <td><div class="actions">${t.id === MOI.id ? '' : `<button class="btn sm ghost" data-mdp="${t.id}">Nouveau mot de passe</button><button class="btn sm danger" data-supp="${t.id}">Supprimer</button>`}</div></td></tr>`).join('')}</table></div></div>`;
   $('#newCompte').onsubmit = async (e) => {
     e.preventDefault();
-    try { await api('/api/prof/enseignants', { method: 'POST', body: { nom: $('#ncpNom').value, email: $('#ncpEmail').value, motDePasse: $('#ncpPass').value, role: $('#ncpRole').value } }); toast('Compte créé.'); vueEnseignants(); } catch (err) { toast(err.message); }
+    const ecoles = $$('#ncpEc [data-nce]:checked').map((x) => +x.dataset.nce);
+    try { await api('/api/prof/enseignants', { method: 'POST', body: { nom: $('#ncpNom').value, email: $('#ncpEmail').value, motDePasse: $('#ncpPass').value, role: $('#ncpRole').value, ecoles } }); toast('Compte créé.'); vueEnseignants(); } catch (err) { toast(err.message); }
+  };
+  $('#main').onchange = async (e) => {
+    const bloc = e.target.closest('[data-ecu]'); if (!bloc) return;
+    const ecoles = $$('[data-ec]:checked', bloc).map((x) => +x.dataset.ec);
+    try { await api(`/api/prof/enseignants/${bloc.dataset.ecu}/ecoles`, { method: 'PUT', body: { ecoles } }); toast('Écoles du compte enregistrées.'); } catch (err) { toast(err.message); }
   };
   $('#main').onclick = async (e) => {
     const m = e.target.closest('[data-mdp]'), d = e.target.closest('[data-supp]');
