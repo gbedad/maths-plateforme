@@ -208,18 +208,20 @@ async function vueClasse(id) {
   $('#main').innerHTML = '<div class="loading">Chargement…</div>';
   let d, bq; try { [d, bq] = await Promise.all([api('/api/prof/classes/' + id), banque()]); } catch (e) { if (e.status === 401) return reconnexion(); $('#main').innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
   const c = d.classe, r = c.reglages, o = d.objectif;
+  // Une carte désactivée (place en trop après l'import d'une liste) n'est pas un élève du groupe : ni comptée, ni dans les grilles
+  const actifs = d.eleves.filter((e) => !e.carte || e.carte.active);
   const notions = [...new Set([...r.notions, ...((r.melange?.tables || []).map((t) => `table-${t}`))])].filter((n) => CATALOGUE[n]);
   const vars = (n) => { const v = bq.filter((x) => x.notion === n).flatMap((x) => x.variantes); return v.length ? v : (CATALOGUE[n].competences || []); };
   const etapesFaites = (eid, n) => { const p = (d.etapes[eid] || {})[n] || {}; return { faites: ETAPES.filter((e) => p[e.id]?.fait).length, etoiles: ETAPES.reduce((a, e) => a + (p[e.id]?.etoiles || 0), 0) }; };
   const grilles = notions.map((n) => {
-    const vs = vars(n); if (!vs.length || !d.eleves.length) return '';
-    const moy = vs.map((v) => ({ v, m: d.eleves.reduce((a, e) => a + (((d.grille[e.id] || {})[n] || {})[v.id] || 0), 0) / d.eleves.length }));
+    const vs = vars(n); if (!vs.length || !actifs.length) return '';
+    const moy = vs.map((v) => ({ v, m: actifs.reduce((a, e) => a + (((d.grille[e.id] || {})[n] || {})[v.id] || 0), 0) / actifs.length }));
     const faibles = moy.filter((x) => x.m > 0).sort((a, b) => a.m - b.m).slice(0, 2).map((x) => x.v.variable);
     return `<div class="card"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline"><h3>Maîtrise · ${esc(CATALOGUE[n].titreCourt)}</h3>
         <div class="legend">${[1, 2, 3, 4].map((k) => `<span><i style="background:${COUL_NIV[k]}"></i>${NIVEAUX[k]}</span>`).join('')}</div></div>
       ${faibles.length ? `<p class="mini" style="margin:0 0 10px">À retravailler en classe : <b>${faibles.map(esc).join(' · ')}</b></p>` : ''}
       <div class="tbl-wrap grille"><table><tr><th>Élève</th>${vs.map((v) => `<th style="font-size:.7rem;text-transform:none;letter-spacing:0;min-width:70px">${esc(v.variable)}</th>`).join('')}<th>Étapes</th><th></th></tr>
-      ${d.eleves.map((e) => { const ef = etapesFaites(e.id, n); return `<tr><th scope="row" style="text-transform:none;letter-spacing:0;font-size:.9rem;color:var(--ink);font-weight:600">${esc(nomCourt(e))}</th>${vs.map((v) => `<td class="cell">${sq(((d.grille[e.id] || {})[n] || {})[v.id] || 0)}</td>`).join('')}
+      ${actifs.map((e) => { const ef = etapesFaites(e.id, n); return `<tr><th scope="row" style="text-transform:none;letter-spacing:0;font-size:.9rem;color:var(--ink);font-weight:600">${esc(nomCourt(e))}</th>${vs.map((v) => `<td class="cell">${sq(((d.grille[e.id] || {})[n] || {})[v.id] || 0)}</td>`).join('')}
         <td style="white-space:nowrap">${ef.faites}/7 · <span class="stars" style="font-size:.9rem">★</span>${ef.etoiles}</td><td><button class="btn sm ghost" data-fiche="${e.id}" data-n="${n}">Fiche</button></td></tr>`; }).join('')}</table></div></div>`;
   }).join('');
   $('#main').innerHTML = `
@@ -233,7 +235,7 @@ async function vueClasse(id) {
       <details><summary><b>Importer la liste des élèves</b></summary>
         <form id="importListe" style="display:grid;gap:8px;margin-top:8px"><p class="mini" style="margin:0">Un prénom par ligne, dans l'ordre des cartes (élève 1, 2, 3…). Les cartes manquantes sont créées ; les places en trop sont désactivées. Les cartes déjà imprimées restent valables.</p>
         <textarea id="ilNoms" rows="8" placeholder="Léa&#10;Tom&#10;Inès"></textarea><div><button class="btn sm">Importer</button></div></form></details></div>` : ''}
-    <div class="kpis"><div class="kpi"><div class="k">Élèves</div><div class="v">${d.eleves.length}</div><span class="enligne long" data-cl="${c.id}"></span></div>
+    <div class="kpis"><div class="kpi"><div class="k">Élèves</div><div class="v">${actifs.length}</div><span class="enligne long" data-cl="${c.id}"></span></div>
       <div class="kpi"><div class="k">Compétences ancrées</div><div class="v">${o.atteint}</div></div>
       <div class="kpi"><div class="k">Objectif de classe</div><div class="bar" style="margin:10px 0 6px"><i style="width:${Math.min(100, (o.atteint / o.cible) * 100)}%"></i></div>
         <form id="objForm" class="inline-form" style="gap:6px"><label class="mini" for="objIn">Cible</label><input id="objIn" type="number" min="1" max="10000" value="${o.cible}" class="small-input" style="width:6em"><button class="btn sm ghost">Enregistrer</button></form></div></div>
