@@ -1,4 +1,4 @@
-# Maths par l'exemple
+# Automaths
 
 Plateforme pour comprendre les notions de maths par l'exemple. Pour chaque notion, l'élève suit un **parcours en 7 étapes** ; chaque étape ouvre la suivante :
 
