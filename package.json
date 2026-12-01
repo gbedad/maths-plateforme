@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Plateforme Maths par l'exemple (Cloudflare Workers + D1)",
   "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/node/server.js",
     "dev": "wrangler dev",
     "db:migrate:local": "wrangler d1 migrations apply maths-par-l-exemple --local",
     "db:migrate:remote": "wrangler d1 migrations apply maths-par-l-exemple --remote",
@@ -20,6 +21,6 @@
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": ">=22.5"
   }
 }

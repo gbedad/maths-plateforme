@@ -26,10 +26,10 @@ Notions disponibles :
 
 ## Architecture
 
-Tout tourne chez Cloudflare :
+L'application tourne sur le VPS OVH, dans Docker :
 
-- **Un Worker** (`src/index.js`). Il sert les pages du dossier `public/` et répond à l'API `/api/*`.
-- **Une base D1** (SQLite). Elle contient les classes, les élèves, la banque d'exercices, les séries, les scores des jeux et les signalements. Le schéma est dans `migrations/`.
+- **Un serveur Node** (`src/node/server.js`). Il sert les pages du dossier `public/` et passe l'API `/api/*` à `src/index.js`, le même code que l'ancien Worker Cloudflare.
+- **Une base SQLite** (`data/automaths.sqlite`), lue par `src/node/d1.js`, qui garde la même interface que D1. Elle contient les classes, les élèves, la banque d'exercices, les séries, les scores des jeux et les signalements. Le schéma est dans `migrations/`.
 - **La banque d'exercices reste un fichier Excel.** Exemple : `data/banque-exercices.xlsx`. L'enseignant l'importe depuis son espace. L'onglet « Générateurs » du fichier explique comment les nombres sont tirés au hasard.
 
 ```
@@ -38,11 +38,59 @@ public/js/moteur.js      générateurs de nombres + tirage d'une série
 public/js/banque.js      lecture du fichier Excel
 public/js/notions/       une notion = un fichier (Comprendre, Aller plus loin, jeux)
 src/index.js       API (sessions, classes, résultats, banque)
+src/node/          serveur Node, couche SQLite compatible D1, migrations au démarrage
 migrations/        schéma de la base
 scripts/seed.mjs   Excel → SQL pour remplir la base en ligne de commande
 ```
 
-## Mise en ligne (une seule fois)
+## Installation sur le VPS OVH (automaths.gbecloud.org)
+
+L'application tourne dans Docker, comme la chasse au trésor. Il faut Docker et Docker Compose sur le VPS.
+
+1. **DNS** : dans l'espace client OVH, zone DNS de `gbecloud.org`, ajoutez un enregistrement `A` pour `automaths` qui pointe vers l'adresse IP du VPS (la même que `tresor`).
+2. **Code** :
+   ```sh
+   cd /opt
+   git clone https://github.com/gbedad/maths-plateforme.git automaths
+   cd automaths
+   cp .env.example .env
+   nano .env   # SESSION_SECRET (openssl rand -base64 32) et ADMIN_PASSWORD
+   mkdir -p data && sudo chown 1000:1000 data
+   ```
+3. **Démarrage.** Le Caddy de la chasse au trésor occupe déjà les ports 80 et 443 : on lance la variante sans Caddy, qui écoute sur `127.0.0.1:3020`.
+   ```sh
+   docker compose -f docker-compose.sans-caddy.yml up -d --build
+   ```
+   Puis on ajoute ce bloc à la configuration du Caddy existant et on le recharge :
+   ```
+   automaths.gbecloud.org {
+   	reverse_proxy 127.0.0.1:3020
+   }
+   ```
+   - Caddy installé sur le système : bloc dans `/etc/caddy/Caddyfile`, puis `sudo systemctl reload caddy`.
+   - Caddy dans le conteneur de la chasse au trésor : `127.0.0.1` désigne ce conteneur. Écrivez plutôt `reverse_proxy automaths-app:3000`, reliez les réseaux avec `docker network connect <réseau du caddy> automaths-app`, ajoutez le bloc au `Caddyfile` de la chasse au trésor, puis `docker exec <conteneur caddy> caddy reload --config /etc/caddy/Caddyfile`.
+
+   Si aucun Caddy ne tourne sur le VPS, `docker compose up -d --build` lance automaths avec son propre Caddy (le domaine vient de `DOMAIN` dans `.env`).
+4. **Reprendre les données de Cloudflare** (facultatif, avant le premier démarrage) :
+   ```sh
+   # sur un poste connecté à Cloudflare
+   npx wrangler d1 export maths-par-l-exemple --remote --output d1.sql
+   # sur le VPS, application arrêtée (Node n'a pas besoin d'être installé, Docker suffit)
+   docker run --rm -u 1000 -v "$PWD":/w -w /w node:22-alpine node scripts/import-d1.mjs d1.sql data/automaths.sqlite
+   ```
+   Sans reprise, la base est vide : connectez-vous sur `/prof` avec `ADMIN_PASSWORD` pour créer le compte superadmin, puis importez la banque d'exercices depuis l'espace enseignant.
+5. **Sauvegardes** (les 30 dernières sont gardées), chaque nuit avec `crontab -e` :
+   ```
+   0 3 * * * cd /opt/automaths && COMPOSE="docker compose -f docker-compose.sans-caddy.yml" ./scripts/backup.sh
+   ```
+
+**Mise à jour** : `git pull && docker compose -f docker-compose.sans-caddy.yml up -d --build`. Les nouvelles migrations (`migrations/*.sql`) sont appliquées au démarrage.
+
+**En local** : `SESSION_SECRET=dev-secret-a-changer-0123456789 ADMIN_PASSWORD=prof-test npm start` (Node 22.5 ou plus), puis http://localhost:3000 et `/prof`. La base est dans `data/automaths.sqlite`.
+
+## Ancienne mise en ligne chez Cloudflare
+
+Gardée pour mémoire, tant que la version Cloudflare tourne encore.
 
 Il faut un compte Cloudflare et Node.js 22 ou plus.
 
@@ -139,6 +187,6 @@ Leurs repères (`{m}`, `{q}`, `{bas}`, `{haut}`, `{num}`…) sont listés dans l
 ## Données personnelles
 
 - Les élèves se connectent avec un pseudo. À la création du compte, ils indiquent leur prénom et l'initiale de leur nom (« Léa M. ») : seul l'enseignant les voit, et il peut les corriger. Aucune adresse e-mail, aucun nom complet.
-- Prévenir l'établissement (référent RGPD) que la plateforme conserve ces données d'élèves mineurs ; elles sont hébergées en Europe (base D1, région weur).
+- Prévenir l'établissement (référent RGPD) que la plateforme conserve ces données d'élèves mineurs ; elles sont hébergées en France, sur le VPS OVH.
 - Le code secret est stocké haché. La session est un cookie `HttpOnly` signé, valable 30 jours.
 - Supprimer une classe supprime ses élèves et tous leurs résultats.

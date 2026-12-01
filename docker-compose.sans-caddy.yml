@@ -1,0 +1,11 @@
+# Variante pour un VPS où un Caddy tourne déjà (celui de la chasse au trésor) : écoute sur 127.0.0.1:3020
+services:
+  app:
+    build: .
+    container_name: automaths-app
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:3020:3000"
