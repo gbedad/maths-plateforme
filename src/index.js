@@ -843,7 +843,8 @@ async function listerClassesPartage(env, me) {
   partage.synchroniser(env.SQLITE, REGLAGES_DEFAUT);
   const f = filtreClasses(me);
   const { results } = await env.DB.prepare(`
-    SELECT c.*, (SELECT COUNT(*) FROM eleves e WHERE e.classe_id = c.id) AS nb_eleves,
+    SELECT c.*, (SELECT COUNT(*) FROM eleves e LEFT JOIN commun.students st ON st.id = e.student_id
+        WHERE e.classe_id = c.id AND (e.student_id IS NULL OR st.active = 1)) AS nb_eleves,
       (SELECT COUNT(*) FROM series s JOIN eleves e ON e.id = s.eleve_id WHERE e.classe_id = c.id) AS nb_series,
       (c.groupe_id IS NOT NULL) AS partage, g.ecole_id, ec.name AS ecole, ec.slug AS ecole_slug, g.tresor, g.automaths
     FROM classes c LEFT JOIN commun.groupes g ON g.id = c.groupe_id LEFT JOIN commun.ecoles ec ON ec.id = g.ecole_id
