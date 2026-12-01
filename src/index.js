@@ -1,4 +1,4 @@
-// Maths par l'exemple : serveur (Cloudflare Worker + D1)
+// Automaths : serveur (Cloudflare Worker + D1)
 // Les pages (public/) sont servies par Cloudflare ; ce Worker ne répond qu'aux routes /api/*.
 // Sur le VPS, src/node/server.js appelle ce même code. Avec env.COMMUN, élèves, groupes et comptes
 // viennent de la base de la chasse au trésor (voir src/partage.js).

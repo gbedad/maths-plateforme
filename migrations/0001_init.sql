@@ -1,4 +1,4 @@
--- Schéma de la plateforme Maths par l'exemple (Cloudflare D1 / SQLite)
+-- Schéma de la plateforme Automaths (Cloudflare D1 / SQLite)
 
 CREATE TABLE IF NOT EXISTS classes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
