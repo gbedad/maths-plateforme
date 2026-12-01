@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import worker from '../index.js';
 import { ouvrirBase } from './d1.js';
 import { migrer } from './migrations.js';
+import * as partage from '../partage.js';
 
 const racine = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PUBLIC = path.join(racine, 'public');
@@ -16,6 +17,15 @@ const PORT = +process.env.PORT || 3000;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB = ouvrirBase(path.join(DATA_DIR, 'automaths.sqlite'));
 migrer(DB.sqlite, path.join(racine, 'migrations'));
+
+// Base commune avec la chasse au trésor (élèves, groupes, comptes admin) : COMMUN_DB=/commun/commun.sqlite
+const COMMUN_DB = process.env.COMMUN_DB;
+if (COMMUN_DB) {
+  fs.mkdirSync(path.dirname(COMMUN_DB), { recursive: true });
+  DB.sqlite.prepare("ATTACH DATABASE ? AS commun").run(COMMUN_DB);
+  partage.preparerSchema(DB.sqlite);
+  console.log(`Mode partagé : élèves, groupes et comptes de ${COMMUN_DB}`);
+}
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.woff2': 'font/woff2' };
@@ -40,7 +50,7 @@ const ASSETS = {
   },
 };
 
-const env = { DB, ASSETS, SESSION_SECRET: process.env.SESSION_SECRET, ADMIN_PASSWORD: process.env.ADMIN_PASSWORD };
+const env = { DB, ASSETS, SQLITE: DB.sqlite, COMMUN: !!COMMUN_DB, SESSION_SECRET: process.env.SESSION_SECRET, ADMIN_PASSWORD: process.env.ADMIN_PASSWORD };
 
 const server = http.createServer(async (req, res) => {
   try {

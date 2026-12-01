@@ -35,7 +35,13 @@ async function demarrer() {
 }
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#lgErr').textContent = '';
-  try { await api('/api/prof/login', { method: 'POST', body: { email: $('#lgEmail').value, motDePasse: $('#lgPass').value } }); await demarrer(); } catch (err) { $('#lgErr').textContent = err.message; }
+  try {
+    const totp = $('#lgTotpF').hidden ? undefined : $('#lgTotp').value;
+    const r = await api('/api/prof/login', { method: 'POST', body: { email: $('#lgEmail').value, motDePasse: $('#lgPass').value, totp } });
+    // Compte avec double authentification (comptes de la chasse au trésor) : on demande le code
+    if (r.besoinTotp) { $('#lgTotpF').hidden = false; $('#lgTotp').focus(); return; }
+    await demarrer();
+  } catch (err) { $('#lgErr').textContent = err.message; }
 });
 $('#instForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#inErr').textContent = '';
@@ -59,12 +65,14 @@ function renderNav() {
   $('#nav').innerHTML = `<button data-vue="classes">Vue d'ensemble</button>
     ${(() => {
       const btn = (c, prof) => `<button data-vue="classe-${c.id}"><span>${esc(c.nom)}${prof ? `<small class="nav-prof">${esc(c.enseignant || 'sans enseignant')}</small>` : ''}</span><span class="enligne" data-cl="${c.id}" title="Élèves en ligne"></span><span class="pill">${esc(c.niveau)}</span></button>`;
+      if (MOI?.partage) return '<div class="sep">Groupes</div>' + CLASSES.map((c) => btn(c)).join('');
       const miennes = CLASSES.filter((c) => c.enseignant_id === MOI?.id), autres = CLASSES.filter((c) => c.enseignant_id !== MOI?.id);
       return (miennes.length ? '<div class="sep">Mes classes</div>' + miennes.map((c) => btn(c)).join('') : '')
         + (autres.length ? '<div class="sep">Classes des autres enseignants</div>' + autres.map((c) => btn(c, true)).join('') : '');
     })()}
     <div class="sep">Contenu</div><button data-vue="banque">Banque d'exercices</button><button data-vue="signalements">Signalements</button>
-    ${MOI?.admin ? '<div class="sep">Administration</div><button data-vue="enseignants">Enseignants</button>' : ''}`;
+    ${MOI?.admin ? `<div class="sep">Administration</div><button data-vue="enseignants">${MOI.partage ? 'Comptes' : 'Enseignants'}</button>` : ''}
+    ${MOI?.partage ? `${MOI.admin ? '' : '<div class="sep">Administration</div>'}<button data-vue="moncompte">Mon compte</button>` : ''}`;
   $$('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.vue === VUE));
   afficherPresence();
 }
@@ -76,6 +84,7 @@ function aller(vue) {
   if (vue === 'banque') return vueBanque();
   if (vue === 'signalements') return vueSignalements();
   if (vue === 'enseignants' && MOI?.admin) return vueEnseignants();
+  if (vue === 'moncompte' && MOI?.partage) return vueMonCompte();
   vueClasses();
 }
 // Confirmation en deux clics (les boîtes de dialogue sont évitées)
@@ -120,6 +129,7 @@ setInterval(() => { if (!document.hidden && CLASSES.length) majPresence(); }, 30
 
 /* ---------- Classes ---------- */
 function vueClasses() {
+  if (MOI.partage) return vueGroupes();
   $('#main').innerHTML = `
     <div class="head"><div class="eyebrow">Administration</div><h1>Mes classes</h1><p>Crée une classe, puis donne son code aux élèves. Ils se connectent sur la page d'accueil avec ce code, un pseudo et un code secret à 4 chiffres.</p></div>
     <form class="card inline-form" id="newClasse">
@@ -135,6 +145,27 @@ function vueClasses() {
   $('#newClasse').addEventListener('submit', async (e) => {
     e.preventDefault();
     try { const c = await api('/api/prof/classes', { method: 'POST', body: { nom: $('#ncNom').value, niveau: $('#ncNiv').value } }); await chargerClasses(); toast(`Classe créée. Code : ${c.code}`); aller('classe-' + c.id); } catch (err) { toast(err.message); }
+  });
+}
+
+// Mode partagé : les classes sont les groupes de la chasse au trésor, les élèves se connectent avec leur carte
+function vueGroupes() {
+  $('#main').innerHTML = `
+    <div class="head"><div class="eyebrow">Administration</div><h1>Groupes</h1><p>Les groupes et les élèves sont dans la base commune, avec la chasse au trésor. Chaque élève se connecte avec sa carte : le QR code, ou son groupe, son numéro et ses 3 emojis.</p></div>
+    <form class="card inline-form" id="newGroupe">
+      <div class="field"><label for="ngNom">Nouveau groupe</label><input id="ngNom" required maxlength="40" placeholder="ex. 4e B"></div>
+      <div class="field" style="flex:0 1 140px"><label for="ngNb">Nombre d'élèves</label><input id="ngNb" type="number" min="1" max="40" value="24" required></div>
+      <button class="btn" type="submit">Créer le groupe</button>
+    </form>
+    <p class="mini">Un groupe créé ici n'apparaît pas dans la chasse au trésor ; on peut l'y activer depuis son espace admin.</p>
+    <div class="kpis">${CLASSES.map((c) => `<button class="kpi" data-vue="classe-${c.id}" style="text-align:left;cursor:pointer;display:grid;gap:4px">
+      <span class="k">${esc(c.niveau)}${c.partage ? '' : ' · ancienne classe'}</span><span class="v" style="font-size:1.2rem">${esc(c.nom)}</span>${c.partage ? '' : `<span class="code" style="font-size:1.1rem">${esc(c.code)}</span>`}
+      <span style="color:var(--ink-soft);font-size:.85rem">${c.nb_eleves} élève${c.nb_eleves > 1 ? 's' : ''} · ${c.nb_series} série${c.nb_series > 1 ? 's' : ''}</span><span class="enligne long" data-cl="${c.id}"></span></button>`).join('') || '<div class="card empty">Aucun groupe pour l\'instant.</div>'}</div>`;
+  afficherPresence();
+  $('#main .kpis').addEventListener('click', (e) => { const b = e.target.closest('[data-vue]'); if (b) aller(b.dataset.vue); });
+  $('#newGroupe').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { const c = await api('/api/prof/groupes', { method: 'POST', body: { nom: $('#ngNom').value, nb: +$('#ngNb').value } }); await chargerClasses(); toast('Groupe créé. Imprime les cartes des élèves.'); aller('classe-' + c.id); } catch (err) { toast(err.message); }
   });
 }
 
@@ -161,15 +192,17 @@ async function vueClasse(id) {
         <td style="white-space:nowrap">${ef.faites}/7 · <span class="stars" style="font-size:.9rem">★</span>${ef.etoiles}</td><td><button class="btn sm ghost" data-fiche="${e.id}" data-n="${n}">Fiche</button></td></tr>`; }).join('')}</table></div></div>`;
   }).join('');
   $('#main').innerHTML = `
-    <div class="head"><div class="eyebrow">Classe · ${esc(c.niveau)}${c.enseignant_id !== MOI?.id ? ` · ${esc(CLASSES.find((x) => x.id === c.id)?.enseignant || 'sans enseignant')}` : ''}</div><h1>${esc(c.nom)}</h1><p>Code à donner aux élèves : <span class="code">${esc(c.code)}</span></p></div>
+    <div class="head"><div class="eyebrow">${c.partage ? 'Groupe' : 'Classe'} · ${esc(c.niveau)}${!MOI?.partage && c.enseignant_id !== MOI?.id ? ` · ${esc(CLASSES.find((x) => x.id === c.id)?.enseignant || 'sans enseignant')}` : ''}</div><h1>${esc(c.nom)}</h1>${c.partage ? `<p>Les élèves se connectent avec leur carte (QR code, ou groupe + numéro + 3 emojis).</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="/api/prof/classes/${c.id}/cartes" target="_blank" rel="noopener">Imprimer les cartes</a>
+      <form id="ajoutEleves" class="inline-form" style="gap:6px"><label class="mini" for="aeNb">Ajouter</label><input id="aeNb" type="number" min="1" max="40" value="1" class="small-input" style="width:5em"><button class="btn sm ghost">élève(s)</button></form></div>` : `<p>Code à donner aux élèves : <span class="code">${esc(c.code)}</span></p>`}</div>
     <div class="kpis"><div class="kpi"><div class="k">Élèves</div><div class="v">${d.eleves.length}</div><span class="enligne long" data-cl="${c.id}"></span></div>
       <div class="kpi"><div class="k">Compétences ancrées</div><div class="v">${o.atteint}</div></div>
       <div class="kpi"><div class="k">Objectif de classe</div><div class="bar" style="margin:10px 0 6px"><i style="width:${Math.min(100, (o.atteint / o.cible) * 100)}%"></i></div>
         <form id="objForm" class="inline-form" style="gap:6px"><label class="mini" for="objIn">Cible</label><input id="objIn" type="number" min="1" max="10000" value="${o.cible}" class="small-input" style="width:6em"><button class="btn sm ghost">Enregistrer</button></form></div></div>
     ${grilles || '<div class="card mini">La grille de maîtrise apparaîtra quand les élèves auront répondu à des questions.</div>'}
     <div class="card"><h3>Élèves</h3>${d.eleves.length ? `<div class="tbl-wrap"><table><tr><th>Élève</th><th>En ce moment</th><th>Parties jouées</th><th></th></tr>
-      ${d.eleves.map((e) => `<tr><td><b>${nomEleve(e)}</b>${e.a_pin ? '' : ' <span class="pill mid">code à choisir</span>'}</td><td class="pres" data-pres="${e.id}" style="font-size:.85rem">${quand(e.derniere_activite)}</td><td>${d.parties[e.id] || 0}</td>
-      <td><div class="actions"><button class="btn sm ghost" data-nom="${e.id}">${e.nom ? 'Modifier le nom' : 'Ajouter le nom'}</button><button class="btn sm ghost" data-pin="${e.id}">Réinitialiser le code</button><button class="btn sm danger" data-del="${e.id}">Supprimer</button></div></td></tr>`).join('')}</table></div>`
+      ${d.eleves.map((e) => `<tr><td><b>${nomEleve(e)}</b>${e.carte ? ` <span class="mini">n°${e.carte.place} · ${esc(e.carte.emojis)}</span>${e.carte.active ? '' : ' <span class="pill ko">carte désactivée</span>'}` : e.a_pin ? '' : ' <span class="pill mid">code à choisir</span>'}</td><td class="pres" data-pres="${e.id}" style="font-size:.85rem">${quand(e.derniere_activite)}</td><td>${d.parties[e.id] || 0}</td>
+      <td><div class="actions"><button class="btn sm ghost" data-nom="${e.id}">${e.nom ? 'Modifier le nom' : 'Ajouter le nom'}</button>${e.carte ? '' : `<button class="btn sm ghost" data-pin="${e.id}">Réinitialiser le code</button><button class="btn sm danger" data-del="${e.id}">Supprimer</button>`}</div></td></tr>`).join('')}</table></div>`
       : `<p style="color:var(--ink-soft);margin:0">Aucun élève connecté pour l'instant. Donne-leur le code <b>${esc(c.code)}</b> et l'adresse de la page d'accueil.</p>`}</div>
     <div class="card"><h3>Étapes visibles pour les élèves</h3><p class="mini" style="margin:0">Une étape masquée est sautée : elle ne bloque pas la suivante. S'entraîner reste toujours visible.</p>
       <div class="vis" id="vis">${ETAPES.filter((e) => e.id !== 'entrainer').map((e) => `<label class="vrow"><input type="checkbox" data-k="${e.id}" ${r.etapes[e.id] !== false ? 'checked' : ''}><span><b>${e.nom}</b><small>${esc(e.desc)}</small></span></label>${e.id === 'comprendre' ? `<label class="vrow sub" style="${r.etapes.comprendre !== false ? 'opacity:.5' : ''}"><input type="checkbox" data-k="auto" ${r.auto ? 'checked' : ''} ${r.etapes.comprendre !== false ? 'disabled' : ''}><span><b>Dévoiler « Comprendre » après 2 erreurs</b><small>Si l'étape est masquée, elle s'ouvre pour l'élève dès qu'il se trompe deux fois dans une série.</small></span></label>` : ''}`).join('')}</div>
@@ -181,7 +214,11 @@ async function vueClasse(id) {
         ${[2, 3, 4, 5, 6, 7, 8, 9].map((t) => `<label class="tc"><input type="checkbox" data-mt="${t}" ${(r.melange?.tables || []).includes(t) ? 'checked' : ''}><span>× ${t}</span></label>`).join('')}</div>
       <div class="row" style="margin-top:12px;gap:8px;align-items:center"><label for="mtNb" class="mini">Calculs par série</label><select id="mtNb">${[10, 12, 20, 30].map((n) => `<option ${(r.melange?.nb || 12) === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span class="mini" id="mtEtat"></span></div></div>
-    <div><button class="btn danger" id="delClasse">Supprimer la classe et ses résultats</button></div>`;
+    ${c.partage ? '' : '<div><button class="btn danger" id="delClasse">Supprimer la classe et ses résultats</button></div>'}`;
+  $('#ajoutEleves')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api(`/api/prof/classes/${id}/eleves`, { method: 'POST', body: { nb: +$('#aeNb').value } }); toast('Élève(s) ajouté(s). Imprime leurs cartes.'); await chargerClasses(); vueClasse(id); } catch (err) { toast(err.message); }
+  });
 
   majPresence();
   const sauver = async (reglages) => { try { await api('/api/prof/classes/' + id, { method: 'PATCH', body: { reglages } }); toast('Réglage enregistré.'); } catch (e) { toast(e.message); } };
@@ -364,10 +401,64 @@ async function lireFichier(e) {
   } catch (err) { out.innerHTML = `<p class="err" style="margin-top:12px">${esc(err.message)}</p>`; }
 }
 
+/* ---------- Comptes de la base commune (mêmes comptes que la chasse au trésor) ---------- */
+function vueComptes(liste) {
+  $('#main').innerHTML = `<div class="head"><div class="eyebrow">Administration</div><h1>Comptes</h1><p>Ces comptes servent dans automaths et dans la chasse au trésor. Chaque compte voit tous les groupes ; seul un superadmin gère les comptes et la banque d'exercices. Donne à la personne son adresse et le mot de passe provisoire : elle le change dans « Mon compte ».</p></div>
+    <form class="card inline-form" id="newCompte">
+      <div class="field"><label for="ncpNom">Nom</label><input id="ncpNom" required maxlength="60"></div>
+      <div class="field" style="flex:2 1 220px"><label for="ncpEmail">Adresse e-mail</label><input id="ncpEmail" type="email" required></div>
+      <div class="field"><label for="ncpPass">Mot de passe provisoire</label><input id="ncpPass" required minlength="8" autocomplete="new-password"></div>
+      <div class="field" style="flex:0 1 150px"><label for="ncpRole">Rôle</label><select id="ncpRole"><option value="admin">admin</option><option value="superadmin">superadmin</option></select></div>
+      <button class="btn" type="submit">Créer le compte</button>
+    </form>
+    <div class="card"><div class="tbl-wrap"><table><tr><th>Compte</th><th>Rôle</th><th>Double authentification</th><th></th></tr>
+    ${liste.map((t) => `<tr><td><b>${esc(t.name || '')}</b><br><small>${esc(t.email)}</small></td><td>${t.role === 'superadmin' ? '<span class="pill">superadmin</span>' : 'admin'}</td><td>${t.totp ? '<span class="pill ok">activée</span>' : '—'}</td>
+      <td><div class="actions">${t.id === MOI.id ? '' : `<button class="btn sm ghost" data-mdp="${t.id}">Nouveau mot de passe</button><button class="btn sm danger" data-supp="${t.id}">Supprimer</button>`}</div></td></tr>`).join('')}</table></div></div>`;
+  $('#newCompte').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/api/prof/enseignants', { method: 'POST', body: { nom: $('#ncpNom').value, email: $('#ncpEmail').value, motDePasse: $('#ncpPass').value, role: $('#ncpRole').value } }); toast('Compte créé.'); vueEnseignants(); } catch (err) { toast(err.message); }
+  };
+  $('#main').onclick = async (e) => {
+    const m = e.target.closest('[data-mdp]'), d = e.target.closest('[data-supp]');
+    if (m) {
+      const td = m.closest('td');
+      td.innerHTML = `<form class="inline-form" style="gap:6px"><input name="p" required minlength="8" placeholder="Nouveau mot de passe" aria-label="Nouveau mot de passe" autocomplete="new-password"><button class="btn sm">OK</button></form><small class="mini">La double authentification de ce compte sera retirée.</small>`;
+      td.querySelector('input').focus();
+      td.querySelector('form').onsubmit = async (ev) => { ev.preventDefault(); try { await api('/api/prof/enseignants/' + m.dataset.mdp, { method: 'PATCH', body: { motDePasse: ev.target.p.value } }); toast('Mot de passe changé.'); vueEnseignants(); } catch (err) { toast(err.message); } };
+    }
+    if (d && confirmer(d, 'Confirmer ?')) { try { await api('/api/prof/enseignants/' + d.dataset.supp, { method: 'DELETE' }); toast('Compte supprimé.'); vueEnseignants(); } catch (err) { toast(err.message); } }
+  };
+}
+
+async function vueMonCompte() {
+  $('#main').onclick = null;
+  let c; try { c = await api('/api/prof/moncompte'); } catch (e) { $('#main').innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  $('#main').innerHTML = `<div class="head"><div class="eyebrow">${esc(c.email)}</div><h1>Mon compte</h1><p>Ce compte sert aussi dans la chasse au trésor.</p></div>
+    <form class="card" id="mdpForm" style="display:grid;gap:10px;max-width:460px"><h3>Changer de mot de passe</h3>
+      <div class="field"><label for="mcAct">Mot de passe actuel</label><input id="mcAct" type="password" required autocomplete="current-password"></div>
+      <div class="field"><label for="mcNew">Nouveau mot de passe (8 caractères au moins)</label><input id="mcNew" type="password" required minlength="8" autocomplete="new-password"></div>
+      <button class="btn">Enregistrer</button></form>
+    <div class="card" id="totpCard" style="display:grid;gap:10px;max-width:460px"><h3>Double authentification</h3>
+      ${c.totp ? `<p class="mini" style="margin:0"><span class="pill ok">activée</span> Un code de ton application est demandé à chaque connexion.</p>
+        <form id="totpOff" class="inline-form" style="gap:6px"><input name="p" type="password" required placeholder="Mot de passe" aria-label="Mot de passe" autocomplete="current-password"><button class="btn sm danger">Désactiver</button></form>`
+      : `<p class="mini" style="margin:0">Avec une application d'authentification (Google Authenticator, Authy…), un code à 6 chiffres est demandé à chaque connexion.</p><div><button class="btn sm" id="totpPrep">Activer</button></div><div id="totpZone"></div>`}</div>`;
+  $('#mdpForm').onsubmit = async (e) => { e.preventDefault(); try { await api('/api/prof/moncompte/motdepasse', { method: 'POST', body: { actuel: $('#mcAct').value, nouveau: $('#mcNew').value } }); toast('Mot de passe changé.'); vueMonCompte(); } catch (err) { toast(err.message); } };
+  if ($('#totpOff')) $('#totpOff').onsubmit = async (e) => { e.preventDefault(); try { await api('/api/prof/moncompte/totp', { method: 'POST', body: { action: 'retirer', motDePasse: e.target.p.value } }); toast('Double authentification désactivée.'); vueMonCompte(); } catch (err) { toast(err.message); } };
+  if ($('#totpPrep')) $('#totpPrep').onclick = async () => {
+    try {
+      const r = await api('/api/prof/moncompte/totp', { method: 'POST', body: { action: 'preparer' } });
+      $('#totpZone').innerHTML = `<p class="mini">Scanne ce QR code avec ton application (ou saisis la clé <code>${esc(r.secret)}</code>), puis écris le code affiché.</p><div style="width:180px">${r.qr}</div>
+        <form id="totpOn" class="inline-form" style="gap:6px"><input name="c" inputmode="numeric" maxlength="6" required placeholder="123456" aria-label="Code à 6 chiffres" autocomplete="one-time-code"><button class="btn sm">Valider</button></form>`;
+      $('#totpOn').onsubmit = async (e) => { e.preventDefault(); try { await api('/api/prof/moncompte/totp', { method: 'POST', body: { action: 'activer', code: e.target.c.value } }); toast('Double authentification activée.'); vueMonCompte(); } catch (err) { toast(err.message); } };
+    } catch (err) { toast(err.message); }
+  };
+}
+
 /* ---------- Enseignants (superadmin) ---------- */
 async function vueEnseignants() {
   $('#main').innerHTML = '<div class="loading">Chargement…</div>';
   let liste = []; try { liste = await api('/api/prof/enseignants'); } catch (e) { $('#main').innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  if (MOI.partage) return vueComptes(liste);
   const etat = (t) => (!t.actif ? '<span class="pill ko">désactivé</span>' : !t.active ? '<span class="pill mid">lien d’activation envoyé</span>' : '<span class="pill ok">actif</span>');
   $('#main').innerHTML = `
     <div class="head"><div class="eyebrow">Administration</div><h1>Enseignants</h1><p>Inscris un enseignant : la plateforme crée un lien d'activation (valable 7 jours) que tu lui transmets. Avec ce lien, il choisit son mot de passe, puis il se connecte avec son e-mail et crée ses classes. Il ne voit que ses classes ; toi, tu vois tout.</p></div>

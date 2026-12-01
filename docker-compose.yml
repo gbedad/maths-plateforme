@@ -5,8 +5,12 @@ services:
     container_name: automaths-app
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Base commune avec la chasse au trésor (groupes, élèves, comptes admin)
+      - COMMUN_DB=/commun/commun.sqlite
     volumes:
       - ./data:/data
+      - ${COMMUN_DIR:-/opt/commun}:/commun
     expose:
       - "3000"
 

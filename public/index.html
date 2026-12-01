@@ -17,6 +17,19 @@
 
 <!-- Connexion -->
 <div class="login-wrap" id="login" hidden>
+  <form class="card login" id="carteForm" autocomplete="off" hidden>
+    <h1>Connexion</h1>
+    <p>Scanne le QR code de ta carte, ou choisis ton groupe, ton numéro et tes 3 emojis.</p>
+    <div class="row2"><div class="field"><label for="ctGroupe">Groupe</label><select id="ctGroupe" required></select></div>
+      <div class="field" style="max-width:120px"><label for="ctPlace">Numéro</label><select id="ctPlace" required></select></div></div>
+    <div class="field"><label>Mot de passe</label>
+      <div class="emoji-choisis" id="ctChoisis" aria-live="polite"></div>
+      <div class="emoji-grille" id="ctGrille"></div>
+      <button type="button" class="linkbtn" id="ctEffacer">Effacer</button></div>
+    <p class="err" id="ctErr" role="alert"></p>
+    <button class="btn" type="submit">Entrer</button>
+    <button type="button" class="linkbtn" id="versCode">J'ai un code de classe</button>
+  </form>
   <form class="card login" id="loginForm" autocomplete="off">
     <h1>Connexion</h1>
     <p>La première fois, choisis un pseudo (pas ton vrai nom) et un code secret de 4 chiffres. Retiens-les : ils te serviront à chaque connexion.</p>

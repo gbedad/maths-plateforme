@@ -39,6 +39,7 @@ public/js/banque.js      lecture du fichier Excel
 public/js/notions/       une notion = un fichier (Comprendre, Aller plus loin, jeux)
 src/index.js       API (sessions, classes, résultats, banque)
 src/node/          serveur Node, couche SQLite compatible D1, migrations au démarrage
+src/partage.js     base commune avec la chasse au trésor (groupes, élèves, comptes)
 migrations/        schéma de la base
 scripts/seed.mjs   Excel → SQL pour remplir la base en ligne de commande
 ```
@@ -56,7 +57,9 @@ L'application tourne dans Docker, comme la chasse au trésor. Il faut Docker et 
    cp .env.example .env
    nano .env   # SESSION_SECRET (openssl rand -base64 32) et ADMIN_PASSWORD
    mkdir -p data && sudo chown 1000:1000 data
+   sudo mkdir -p /opt/commun && sudo chown 1000:1000 /opt/commun   # base commune avec la chasse au trésor
    ```
+   **Ordre important :** mettez d'abord à jour la chasse au trésor (elle recopie ses groupes, élèves et comptes dans `/opt/commun/commun.sqlite` à son premier démarrage), puis lancez automaths.
 3. **Démarrage.** Le Caddy de la chasse au trésor occupe déjà les ports 80 et 443 : on lance la variante sans Caddy, qui écoute sur `127.0.0.1:3020`.
    ```sh
    docker compose -f docker-compose.sans-caddy.yml up -d --build
@@ -78,7 +81,7 @@ L'application tourne dans Docker, comme la chasse au trésor. Il faut Docker et 
    # sur le VPS, application arrêtée (Node n'a pas besoin d'être installé, Docker suffit)
    docker run --rm -u 1000 -v "$PWD":/w -w /w node:22-alpine node scripts/import-d1.mjs d1.sql data/automaths.sqlite
    ```
-   Sans reprise, la base est vide : connectez-vous sur `/prof` avec `ADMIN_PASSWORD` pour créer le compte superadmin, puis importez la banque d'exercices depuis l'espace enseignant.
+   Sans reprise, la banque d'exercices est vide : importez-la depuis l'espace enseignant. Les anciennes classes reprises gardent la connexion par code de classe.
 5. **Sauvegardes** (les 30 dernières sont gardées), chaque nuit avec `crontab -e` :
    ```
    0 3 * * * cd /opt/automaths && COMPOSE="docker compose -f docker-compose.sans-caddy.yml" ./scripts/backup.sh
@@ -86,7 +89,17 @@ L'application tourne dans Docker, comme la chasse au trésor. Il faut Docker et 
 
 **Mise à jour** : `git pull && docker compose -f docker-compose.sans-caddy.yml up -d --build`. Les nouvelles migrations (`migrations/*.sql`) sont appliquées au démarrage.
 
-**En local** : `SESSION_SECRET=dev-secret-a-changer-0123456789 ADMIN_PASSWORD=prof-test npm start` (Node 22.5 ou plus), puis http://localhost:3000 et `/prof`. La base est dans `data/automaths.sqlite`.
+## Base commune avec la chasse au trésor
+
+Les **groupes, les élèves et les comptes** sont dans une base à part, `commun.sqlite` (`COMMUN_DB`, dans `/opt/commun` sur le VPS), partagée avec la chasse au trésor (`tresor.gbecloud.org`). automaths fonctionne aussi seul : si la base commune est vide, il la crée.
+
+- **Groupe = classe.** Chaque groupe visible dans automaths y devient une classe, avec ses réglages (niveau, étapes, notions ouvertes). Un groupe a deux interrupteurs : visible dans automaths, visible dans la chasse au trésor. Un groupe créé dans automaths (« Créer le groupe ») n'apparaît pas dans la chasse au trésor tant qu'on ne l'y réactive pas.
+- **Élèves.** Chaque élève a une carte : QR code, ou groupe + numéro + 3 emojis. La même carte sert dans les deux applications (le QR code ouvre l'application qui a imprimé la carte). Dans automaths : « Imprimer les cartes » et « Ajouter des élèves » sur la page du groupe. Les progrès restent dans la base d'automaths.
+- **Comptes.** Les mêmes comptes servent dans les deux applications. Un superadmin gère les comptes (menu Comptes) et la banque d'exercices ; un admin voit tous les groupes. Chacun change son mot de passe et active la double authentification dans « Mon compte ».
+- **Premier démarrage sans aucun compte** : sur `/prof`, laissez l'e-mail vide et entrez `ADMIN_PASSWORD` pour créer le compte superadmin. Ensuite, `admin` + `ADMIN_PASSWORD` reste un accès de secours.
+- Sans `COMMUN_DB` (par exemple en local), automaths garde son ancien fonctionnement : classes avec code, pseudo et code secret, comptes enseignants propres.
+
+**En local** : `SESSION_SECRET=dev-secret-a-changer-0123456789 ADMIN_PASSWORD=prof-test npm start` (Node 22.5 ou plus), puis http://localhost:3000 et `/prof`. La base est dans `data/automaths.sqlite`. Ajoutez `COMMUN_DB=data/commun.sqlite` pour le mode base commune.
 
 ## Ancienne mise en ligne chez Cloudflare
 

@@ -48,8 +48,36 @@ async function demarrer() {
 // Code de la classe gardé sur l'appareil (cookie d'un an, + stockage local en secours) : l'élève n'a plus à le retaper
 const lireCodeClasse = () => (document.cookie.match(/(?:^|;\s*)mpe_classe=([^;]+)/) || [])[1] || store.get('mpe-classe') || '';
 const garderCodeClasse = (c) => { c = String(c || '').trim().toUpperCase(); if (!c) return; document.cookie = `mpe_classe=${encodeURIComponent(c)}; Max-Age=31536000; Path=/; SameSite=Lax`; store.set('mpe-classe', c); };
-function afficherLogin() {
+// Mode partagé avec la chasse au trésor : connexion avec la carte de l'élève
+let CARTE = null, EMOJIS_CHOISIS = [];
+async function afficherCarte() {
+  try { CARTE = await api('/api/eleve/config'); } catch { CARTE = null; }
+  if (!CARTE?.partage) return false;
+  $('#loginForm').hidden = true; $('#carteForm').hidden = false;
+  const g = $('#ctGroupe');
+  g.innerHTML = '<option value="">Choisis</option>' + CARTE.groupes.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  const majPlaces = () => { const x = CARTE.groupes.find((y) => y.id === +g.value); $('#ctPlace').innerHTML = x ? Array.from({ length: x.places }, (_, i) => `<option>${i + 1}</option>`).join('') : ''; };
+  g.onchange = majPlaces; majPlaces();
+  const majChoisis = () => { $('#ctChoisis').innerHTML = [0, 1, 2].map((i) => `<span>${EMOJIS_CHOISIS[i] || ''}</span>`).join(''); };
+  $('#ctGrille').innerHTML = CARTE.emojis.map((e) => `<button type="button" data-emoji="${e}" aria-label="${e}">${e}</button>`).join('');
+  $('#ctGrille').onclick = (e) => { const b = e.target.closest('[data-emoji]'); if (b && EMOJIS_CHOISIS.length < 3) { EMOJIS_CHOISIS.push(b.dataset.emoji); majChoisis(); } };
+  $('#ctEffacer').onclick = () => { EMOJIS_CHOISIS = []; majChoisis(); };
+  majChoisis();
+  if (new URLSearchParams(location.search).get('qr') === 'invalide') $('#ctErr').textContent = "Ce QR code n'est plus valable. Demande une nouvelle carte à ton professeur.";
+  return true;
+}
+$('#carteForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#ctErr').textContent = '';
+  if (EMOJIS_CHOISIS.length !== 3) { $('#ctErr').textContent = 'Choisis tes 3 emojis.'; return; }
+  const btn = $('#carteForm button[type="submit"]'); btn.disabled = true;
+  try { await api('/api/eleve/carte', { method: 'POST', body: { groupeId: +$('#ctGroupe').value, place: +$('#ctPlace').value, emojis: EMOJIS_CHOISIS } }); history.replaceState(null, '', '/'); await demarrer(); }
+  catch (err) { $('#ctErr').textContent = err.message; EMOJIS_CHOISIS = []; $('#ctChoisis').innerHTML = '<span></span><span></span><span></span>'; }
+  finally { btn.disabled = false; }
+});
+$('#versCode').addEventListener('click', () => { $('#carteForm').hidden = true; $('#loginForm').hidden = false; $('#lgCode').focus(); });
+async function afficherLogin() {
   $('#loading').hidden = true; $('#app').hidden = true; $('#who').hidden = true; $('#login').hidden = false;
+  if (CARTE === null && (await afficherCarte())) return;
   const code = decodeURIComponent(lireCodeClasse());
   if (code && !$('#lgCode').value) $('#lgCode').value = code;
   (code ? $('#lgPseudo') : $('#lgCode')).focus();

@@ -647,3 +647,10 @@ h1 .stars{font-size:1.4rem;vertical-align:middle}
   .ex-top .steps{flex:1 1 100%}
 }
 .game-desc{display:none}
+
+/* Connexion avec la carte (groupe + numéro + 3 emojis) */
+.emoji-choisis{display:flex;gap:8px;min-height:52px}
+.emoji-choisis span{width:48px;height:48px;border:1.5px dashed var(--line, #ccd);border-radius:12px;display:grid;place-items:center;font-size:1.6rem}
+.emoji-grille{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px}
+.emoji-grille button{font-size:1.5rem;padding:6px 0;border-radius:10px;border:1px solid var(--line, #ccd);background:var(--card, #fff);cursor:pointer}
+.emoji-grille button:focus-visible{outline:2px solid currentColor}
