@@ -55,6 +55,8 @@ const env = { DB, ASSETS, SQLITE: DB.sqlite, COMMUN: !!COMMUN_DB, SESSION_SECRET
 const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/healthz') { res.end('ok'); return; }
+    // Même adresse que dans la chasse au trésor : /admin mène à l'espace enseignant
+    if (/^\/admin\/?(\?.*)?$/.test(req.url)) { res.writeHead(302, { location: '/prof' }); res.end(); return; }
     // Derrière Caddy : le protocole d'origine vient de X-Forwarded-Proto (cookies Secure en HTTPS)
     const proto = req.headers['x-forwarded-proto'] || 'http';
     const url = new URL(req.url, `${proto}://${req.headers.host || 'localhost'}`);
