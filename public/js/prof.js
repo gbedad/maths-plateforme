@@ -64,7 +64,7 @@ async function chargerClasses() { CLASSES = await api('/api/prof/classes'); rend
 function renderNav() {
   $('#nav').innerHTML = `<button data-vue="classes">Vue d'ensemble</button>
     ${(() => {
-      const btn = (c, prof) => `<button data-vue="classe-${c.id}"><span>${esc(c.nom)}${prof ? `<small class="nav-prof">${esc(c.enseignant || 'sans enseignant')}</small>` : ''}</span><span class="enligne" data-cl="${c.id}" title="Élèves en ligne"></span><span class="pill">${esc(c.niveau)}</span></button>`;
+      const btn = (c, prof) => `<button data-vue="classe-${c.id}"><span>${esc(c.nom)}${c.gclasse ? ` · ${esc(c.gclasse)}` : ''}${prof ? `<small class="nav-prof">${esc(c.enseignant || 'sans enseignant')}</small>` : ''}</span><span class="enligne" data-cl="${c.id}" title="Élèves en ligne"></span><span class="pill">${esc(c.niveau)}</span></button>`;
       if (MOI?.partage) {
         const ecoles = [...new Map(CLASSES.filter((c) => c.partage).map((c) => [c.ecole_id, c.ecole])).entries()];
         return ecoles.map(([id, nom]) => `<div class="sep">${esc(nom || 'École')}</div>` + CLASSES.filter((c) => c.ecole_id === id && c.automaths).map((c) => btn(c)).join('')).join('')
@@ -160,7 +160,7 @@ async function vueGroupes() {
   const parEcole = ECOLES.map((ec) => ({ ec, groupes: CLASSES.filter((c) => c.ecole_id === ec.id) }));
   const anciennes = CLASSES.filter((c) => !c.partage);
   const carte = (c) => `<button class="kpi" data-vue="classe-${c.id}" style="text-align:left;cursor:pointer;display:grid;gap:4px;${c.partage && !c.automaths ? 'opacity:.55' : ''}">
-      <span class="k">${esc(c.niveau)}${c.partage ? (c.automaths ? '' : ' · masqué dans automaths') : ' · ancienne classe'}</span><span class="v" style="font-size:1.2rem">${esc(c.nom)}</span>${c.partage ? '' : `<span class="code" style="font-size:1.1rem">${esc(c.code)}</span>`}
+      <span class="k">${esc(c.niveau)}${c.partage ? (c.automaths ? '' : ' · masqué dans automaths') : ' · ancienne classe'}</span><span class="v" style="font-size:1.2rem">${esc(c.nom)}${c.gclasse ? ` <small style="font-size:.8rem;opacity:.7">${esc(c.gclasse)}</small>` : ''}</span>${c.partage ? '' : `<span class="code" style="font-size:1.1rem">${esc(c.code)}</span>`}
       <span style="color:var(--ink-soft);font-size:.85rem">${c.nb_eleves} élève${c.nb_eleves > 1 ? 's' : ''} · ${c.nb_series} série${c.nb_series > 1 ? 's' : ''}</span><span class="enligne long" data-cl="${c.id}"></span></button>`;
   $('#main').innerHTML = `
     <div class="head"><div class="eyebrow">Administration</div><h1>Écoles et groupes</h1><p>Les écoles, les groupes et les élèves sont communs avec la chasse au trésor. Chaque élève se connecte avec sa carte : le QR code, ou son école, son groupe, son numéro et ses 3 emojis.</p></div>
@@ -225,11 +225,11 @@ async function vueClasse(id) {
         <td style="white-space:nowrap">${ef.faites}/7 · <span class="stars" style="font-size:.9rem">★</span>${ef.etoiles}</td><td><button class="btn sm ghost" data-fiche="${e.id}" data-n="${n}">Fiche</button></td></tr>`; }).join('')}</table></div></div>`;
   }).join('');
   $('#main').innerHTML = `
-    <div class="head"><div class="eyebrow">${c.partage ? 'Groupe' : 'Classe'} · ${esc(c.niveau)}${!MOI?.partage && c.enseignant_id !== MOI?.id ? ` · ${esc(CLASSES.find((x) => x.id === c.id)?.enseignant || 'sans enseignant')}` : ''}</div><h1>${esc(c.nom)}</h1>${c.partage ? `<p>${esc(c.ecole || '')} · Les élèves se connectent avec leur carte (QR code, ou école + groupe + numéro + 3 emojis).</p>
+    <div class="head"><div class="eyebrow">${c.partage ? 'Groupe' : 'Classe'} · ${esc(c.niveau)}${!MOI?.partage && c.enseignant_id !== MOI?.id ? ` · ${esc(CLASSES.find((x) => x.id === c.id)?.enseignant || 'sans enseignant')}` : ''}</div><h1>${esc(c.nom)}${c.gclasse ? ` · ${esc(c.gclasse)}` : ''}</h1>${c.partage ? `<p>${esc(c.ecole || '')} · Les élèves se connectent avec leur carte (QR code, ou école + groupe + numéro + 3 emojis).</p>
       <div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="/api/prof/classes/${c.id}/cartes" target="_blank" rel="noopener">Imprimer les cartes</a>
       <form id="ajoutEleves" class="inline-form" style="gap:6px"><label class="mini" for="aeNb">Ajouter</label><input id="aeNb" type="number" min="1" max="40" value="1" class="small-input" style="width:5em"><button class="btn sm ghost">élève(s)</button></form></div>` : `<p>Code à donner aux élèves : <span class="code">${esc(c.code)}</span></p>`}</div>
     ${c.partage ? `<div class="card" id="groupeCard" style="display:grid;gap:12px"><h3>Groupe</h3>
-      <form class="inline-form" id="grNom" style="gap:6px"><label class="mini" for="grN">Nom</label><input id="grN" value="${esc(c.nom)}" maxlength="40" required><button class="btn sm ghost">Renommer</button></form>
+      <form class="inline-form" id="grNom" style="gap:6px"><label class="mini" for="grN">Nom</label><input id="grN" value="${esc(c.nom)}" maxlength="40" required><label class="mini" for="grC">Classe</label><input id="grC" value="${esc(c.gclasse || '')}" maxlength="20" placeholder="ex. 5e1" class="small-input" style="width:7em"><button class="btn sm ghost">Enregistrer</button></form>
       <div class="vis"><label class="vrow"><input type="checkbox" data-app="automaths" ${c.automaths ? 'checked' : ''}><span><b>Visible dans automaths</b><small>Décoché : les élèves de ce groupe ne peuvent plus se connecter ici.</small></span></label>
         <label class="vrow"><input type="checkbox" data-app="tresor" ${c.tresor ? 'checked' : ''}><span><b>Visible dans la chasse au trésor</b><small>Même réglage que « Désactiver / Réactiver le groupe » dans la chasse au trésor.</small></span></label></div>
       <details><summary><b>Importer la liste des élèves</b></summary>
@@ -257,7 +257,7 @@ async function vueClasse(id) {
     ${c.partage ? '' : '<div><button class="btn danger" id="delClasse">Supprimer la classe et ses résultats</button></div>'}`;
   $('#grNom')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await api(`/api/prof/classes/${id}/groupe`, { method: 'PATCH', body: { nom: $('#grN').value } }); toast('Groupe renommé.'); await chargerClasses(); vueClasse(id); } catch (err) { toast(err.message); }
+    try { await api(`/api/prof/classes/${id}/groupe`, { method: 'PATCH', body: { nom: $('#grN').value, classe: $('#grC').value } }); toast('Groupe enregistré.'); await chargerClasses(); vueClasse(id); } catch (err) { toast(err.message); }
   });
   $('#groupeCard')?.addEventListener('change', async (e) => {
     const app = e.target.dataset.app; if (!app) return;

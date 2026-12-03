@@ -417,7 +417,7 @@ async function detailClasse(env, id) {
   for (const p of prog.results) ((etapes[p.eleve_id] ||= {})[p.notion] ||= {})[p.etape] = { fait: p.fait, etoiles: p.etoiles };
   const parties = Object.fromEntries(jx.results.map((j) => [j.eleve_id, j.parties]));
   const eleves = env.COMMUN ? ajouterCartes(env, el.results) : el.results;
-  const g = env.COMMUN && c.groupe_id ? env.SQLITE.prepare('SELECT g.tresor, g.automaths, ec.name AS ecole, ec.slug AS ecole_slug FROM commun.groupes g LEFT JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.id = ?').get(c.groupe_id) : null;
+  const g = env.COMMUN && c.groupe_id ? env.SQLITE.prepare('SELECT g.tresor, g.automaths, g.classe AS gclasse, ec.name AS ecole, ec.slug AS ecole_slug FROM commun.groupes g LEFT JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.id = ?').get(c.groupe_id) : null;
   return json({ classe: { ...c, reglages, partage: !!c.groupe_id, ...(g ? { ...g } : {}) }, eleves, grille, etapes, parties, libelles, objectif: { cible: Math.max(1, +reglages.objectif || 50), atteint: ancrees } });
 }
 
@@ -846,7 +846,7 @@ async function listerClassesPartage(env, me) {
     SELECT c.*, (SELECT COUNT(*) FROM eleves e LEFT JOIN commun.students st ON st.id = e.student_id
         WHERE e.classe_id = c.id AND (e.student_id IS NULL OR st.active = 1)) AS nb_eleves,
       (SELECT COUNT(*) FROM series s JOIN eleves e ON e.id = s.eleve_id WHERE e.classe_id = c.id) AS nb_series,
-      (c.groupe_id IS NOT NULL) AS partage, g.ecole_id, ec.name AS ecole, ec.slug AS ecole_slug, g.tresor, g.automaths
+      (c.groupe_id IS NOT NULL) AS partage, g.ecole_id, ec.name AS ecole, ec.slug AS ecole_slug, g.tresor, g.automaths, g.classe AS gclasse
     FROM classes c LEFT JOIN commun.groupes g ON g.id = c.groupe_id LEFT JOIN commun.ecoles ec ON ec.id = g.ecole_id
     WHERE ${f.sql}
     ORDER BY (c.groupe_id IS NULL), ec.name COLLATE NOCASE, c.groupe_id, c.created_at`).bind(...f.args).all();
@@ -868,7 +868,7 @@ async function routePartage(req, env, url) {
   if (p === '/api/eleve/config' && m === 'GET') {
     // ?ecole=<slug> : adresse propre à une école, le choix de l'école est déjà fait
     const slug = url.searchParams.get('ecole');
-    const groupes = env.SQLITE.prepare(`SELECT g.id, g.name, g.ecole_id, (SELECT MAX(seat) FROM commun.students s WHERE s.groupe_id = g.id AND s.active = 1) AS places
+    const groupes = env.SQLITE.prepare(`SELECT g.id, g.name, g.classe, g.ecole_id, (SELECT MAX(seat) FROM commun.students s WHERE s.groupe_id = g.id AND s.active = 1) AS places
       FROM commun.groupes g JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.automaths = 1 ${slug ? 'AND ec.slug = ?' : ''} ORDER BY g.id`).all(...(slug ? [slug] : [])).filter((g) => g.places);
     const ids = new Set(groupes.map((g) => g.ecole_id));
     const ecoles = env.SQLITE.prepare('SELECT id, name FROM commun.ecoles ORDER BY name COLLATE NOCASE').all().filter((e) => ids.has(e.id)).map((e) => ({ ...e }));
@@ -962,7 +962,8 @@ async function routePartage(req, env, url) {
         if (!nom) throw new HttpError(400, 'Donne un nom au groupe.');
         if (nom !== g.name && env.SQLITE.prepare('SELECT 1 FROM commun.groupes WHERE ecole_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(g.ecole_id, nom, g.id)) throw new HttpError(400, 'Un groupe de cette école porte déjà ce nom.');
         const tresor = b.tresor === undefined ? g.tresor : b.tresor ? 1 : 0, automaths = b.automaths === undefined ? g.automaths : b.automaths ? 1 : 0;
-        env.SQLITE.prepare('UPDATE commun.groupes SET name = ?, tresor = ?, automaths = ? WHERE id = ?').run(nom, tresor, automaths, g.id);
+        const classe = b.classe === undefined ? g.classe : String(b.classe).trim().replace(/\s+/g, ' ').replace(/[<>]/g, '').slice(0, 20);
+        env.SQLITE.prepare('UPDATE commun.groupes SET name = ?, classe = ?, tresor = ?, automaths = ? WHERE id = ?').run(nom, classe, tresor, automaths, g.id);
         partage.synchroniser(env.SQLITE, REGLAGES_DEFAUT);
         return json({ ok: true });
       }
@@ -1097,10 +1098,10 @@ async function cartesHTML(env, url, c) {
   const { default: QRCode } = await import('qrcode');
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const st = env.SQLITE.prepare('SELECT * FROM commun.students WHERE groupe_id = ? AND active = 1 ORDER BY seat').all(c.groupe_id);
-  const ecole = env.SQLITE.prepare('SELECT ec.name, ec.slug FROM commun.groupes g JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.id = ?').get(c.groupe_id);
+  const ecole = env.SQLITE.prepare('SELECT ec.name, ec.slug, g.classe FROM commun.groupes g JOIN commun.ecoles ec ON ec.id = g.ecole_id WHERE g.id = ?').get(c.groupe_id);
   const cartes = await Promise.all(st.map(async (s) => {
     const svg = await QRCode.toString(`${url.origin}/q/${s.qr_token}`, { type: 'svg', margin: 1 });
-    return `<div class="c">${ecole ? `<p class="ec">${esc(ecole.name)}</p>` : ''}<h2>${esc(c.nom)} · élève ${s.seat}</h2>${svg}<p class="pw">${esc(s.emoji_pw)}</p><p class="nm">Prénom : ${s.name ? `<b>${esc(s.name)}</b>` : '______________'}</p></div>`;
+    return `<div class="c">${ecole ? `<p class="ec">${esc(ecole.name)}</p>` : ''}<h2>${esc(c.nom)}${ecole?.classe ? ` · ${esc(ecole.classe)}` : ''} · élève ${s.seat}</h2>${svg}<p class="pw">${esc(s.emoji_pw)}</p><p class="nm">Prénom : ${s.name ? `<b>${esc(s.name)}</b>` : '______________'}</p></div>`;
   }));
   const html = `<!doctype html><meta charset="utf-8"><title>Cartes ${esc(c.nom)}</title>
 <style>body{font-family:system-ui,sans-serif;margin:12px}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
