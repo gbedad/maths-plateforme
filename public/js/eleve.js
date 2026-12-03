@@ -67,7 +67,7 @@ async function afficherCarte() {
   $('#ctEcoleNom').textContent = CARTE.ecoles[0]?.name || '';
   $('#ctChangerEcole').onclick = () => { store.set('mpe-ecole', ''); const u = new URL(location.href); u.searchParams.delete('ecole'); history.replaceState(null, '', u); afficherCarte(); };
   const majPlaces = () => { const x = CARTE.groupes.find((y) => y.id === +g.value); $('#ctPlace').innerHTML = x ? Array.from({ length: x.places }, (_, i) => `<option>${i + 1}</option>`).join('') : ''; };
-  const majGroupes = () => { g.innerHTML = '<option value="">Choisis</option>' + CARTE.groupes.filter((x) => x.ecole_id === +ec.value).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join(''); majPlaces(); };
+  const majGroupes = () => { g.innerHTML = '<option value="">Choisis</option>' + CARTE.groupes.filter((x) => x.ecole_id === +ec.value).map((x) => `<option value="${x.id}">${esc(x.name)}${x.classe ? ` (${esc(x.classe)})` : ''}</option>`).join(''); majPlaces(); };
   ec.onchange = majGroupes; g.onchange = majPlaces; majGroupes();
   const majChoisis = () => { $('#ctChoisis').innerHTML = [0, 1, 2].map((i) => `<span>${EMOJIS_CHOISIS[i] || ''}</span>`).join(''); };
   $('#ctGrille').innerHTML = CARTE.emojis.map((e) => `<button type="button" data-emoji="${e}" aria-label="${e}">${e}</button>`).join('');

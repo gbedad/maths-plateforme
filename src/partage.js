@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS commun.users_ecoles (user_id INTEGER NOT NULL, ecole_
     sqlite.prepare('UPDATE commun.groupes SET ecole_id = ? WHERE ecole_id IS NULL').run(e.id);
     sqlite.prepare("INSERT OR IGNORE INTO commun.users_ecoles (user_id, ecole_id) SELECT id, ? FROM commun.users WHERE role = 'admin'").run(e.id);
   }
+  // Classe du groupe (ex. « 5e1 ») : les noms d'étoiles servent dans toutes les écoles, la classe distingue les groupes.
+  // Même colonne dans la chasse au trésor (src/db.js).
+  if (!sqlite.prepare("SELECT 1 FROM pragma_table_info('groupes', 'commun') WHERE name = 'classe'").get()) sqlite.exec("ALTER TABLE commun.groupes ADD COLUMN classe TEXT NOT NULL DEFAULT ''");
 }
 
 export function preparerSchema(sqlite) {
